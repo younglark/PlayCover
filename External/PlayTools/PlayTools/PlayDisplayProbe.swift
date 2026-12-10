@@ -29,10 +29,11 @@ public final class PlayDisplayProbe: NSObject {
     }
 
     /// Called from `PTSwizzleLoader +load` after the existing matrix decides which IMPs to install.
-    @objc public static func noteHookMatrix() {
+    /// `loggedSizeHook` is true only when that matrix installed a logged size hook.
+    @objc(noteHookMatrixWithLoggedSizeHook:)
+    public static func noteHookMatrix(loggedSizeHook: Bool) {
         let settings = PlaySettings.shared
         let skipsFBSFrameBoundsSize = settings.settingsData.resolution == 0 && settings.inverseScreenValues
-        let anyLoggedSizeHook = loggedSizeHookInstalled()
         if skipsFBSFrameBoundsSize {
             var shouldLog = false
             lock.lock()
@@ -47,7 +48,7 @@ public final class PlayDisplayProbe: NSObject {
             }
         }
         // No logged size hook will run, so this is sample A for rotation=not-requested.
-        if !anyLoggedSizeHook {
+        if !loggedSizeHook {
             scheduleNotRequestedAfterSampleA()
         }
     }
@@ -128,24 +129,6 @@ public final class PlayDisplayProbe: NSObject {
         }
     }
 
-    private static func loggedSizeHookInstalled() -> Bool {
-        let settings = PlaySettings.shared
-        if #available(iOS 16.3, *) {
-            if settings.resizableWindow {
-                return false
-            }
-            if settings.adaptiveDisplay {
-                return true
-            }
-            if settings.windowFixMethod == 1 {
-                return false
-            }
-            // Inverse skips FBS frame/bounds/size but still installs nativeBounds.
-            return true
-        }
-        return settings.adaptiveDisplay
-    }
-
     private static func logSnapshot(marker: String) {
         let settings = PlaySettings.shared
         suppressHookLogOnThisThread = true
@@ -162,7 +145,7 @@ public final class PlayDisplayProbe: NSObject {
             "windowHeight=\(settings.windowSizeHeight)",
             "customScaler=\(settings.customScaler)",
             sceneGeometry(),
-            "screenBounds=\(rectString(screen.bounds))",
+            "screenBounds=\(screenBoundsText(screen))",
             "nativeBounds=\(rectString(screen.nativeBounds))",
             "scale=\(screen.scale)",
             "nativeScale=\(screen.nativeScale)",
@@ -260,7 +243,8 @@ public final class PlayDisplayProbe: NSObject {
             if loaded.isEmpty {
                 return truncated ? "unavailable truncated=1" : "unavailable"
             }
-            return "unavailable classes=\(loaded.joined(separator: ","))"
+            let classes = "unavailable classes=\(loaded.joined(separator: ","))"
+            return truncated ? "\(classes) truncated=1" : classes
         }
         let body = hits.prefix(4).joined(separator: ";")
         return truncated ? "\(body) truncated=1" : body
@@ -307,12 +291,48 @@ public final class PlayDisplayProbe: NSObject {
         windowScenes().flatMap { $0.windows }
     }
 
+    /// `hook_boundsResizable` caches `keyWindow` on its first call. After that swizzle,
+    /// `hook_boundsResizable` on UIScreen is the original bounds IMP. Call that, not `bounds`.
+    private static func screenBoundsText(_ screen: UIScreen) -> String {
+        let swapped = NSSelectorFromString("hook_boundsResizable")
+        var current: AnyClass? = object_getClass(screen)
+        while let cls = current, NSStringFromClass(cls) != "NSObject" {
+            if definesSelector(cls, swapped) {
+                return rectText(screen, key: "hook_boundsResizable") ?? "unavailable"
+            }
+            current = class_getSuperclass(cls)
+        }
+        return rectString(screen.bounds)
+    }
+
+    private static func definesSelector(_ cls: AnyClass, _ selector: Selector) -> Bool {
+        var count: UInt32 = 0
+        guard let methods = class_copyMethodList(cls, &count) else { return false }
+        defer { free(methods) }
+        for index in 0..<Int(count) where method_getName(methods[index]) == selector {
+            return true
+        }
+        return false
+    }
+
     private static func isSceneSettings(_ object: NSObject) -> Bool {
-        NSStringFromClass(type(of: object)).contains("FBSSceneSettings")
+        inheritsClass(object, named: "FBSSceneSettings")
     }
 
     private static func isDisplayMode(_ object: NSObject) -> Bool {
-        NSStringFromClass(type(of: object)).contains("FBSDisplayMode")
+        inheritsClass(object, named: "FBSDisplayMode")
+    }
+
+    /// Leaf names such as UIMutableApplicationSceneSettings do not contain the base name.
+    private static func inheritsClass(_ object: NSObject, named name: String) -> Bool {
+        var current: AnyClass? = object_getClass(object)
+        while let cls = current {
+            if NSStringFromClass(cls) == name {
+                return true
+            }
+            current = class_getSuperclass(cls)
+        }
+        return false
     }
 
     private static func rectString(_ rect: CGRect) -> String {
@@ -324,14 +344,14 @@ public final class PlayDisplayProbe: NSObject {
     }
 
     private static func rectText(_ object: NSObject, key: String) -> String? {
-        guard canRead(object, key: key), let value = object.value(forKey: key) as? NSValue else { return nil }
+        guard let value = invoke(object, key: key) as? NSValue else { return nil }
         let type = String(cString: value.objCType)
         guard type.contains("CGRect") else { return nil }
         return rectString(value.cgRectValue)
     }
 
     private static func sizeText(_ object: NSObject, key: String) -> String? {
-        guard canRead(object, key: key), let value = object.value(forKey: key) as? NSValue else { return nil }
+        guard let value = invoke(object, key: key) as? NSValue else { return nil }
         let type = String(cString: value.objCType)
         // A CGRect encoding contains the substring CGSize. Only accept a real CGSize.
         guard type.contains("CGSize"), !type.contains("CGRect") else { return nil }
@@ -339,31 +359,20 @@ public final class PlayDisplayProbe: NSObject {
     }
 
     private static func object(_ object: NSObject, key: String) -> NSObject? {
-        guard canRead(object, key: key) else { return nil }
-        return object.value(forKey: key) as? NSObject
+        invoke(object, key: key) as? NSObject
     }
 
-    /// KVC throws when the key is missing. Only read a getter or ivar that is actually there.
-    private static func canRead(_ object: NSObject, key: String) -> Bool {
-        let getter = NSSelectorFromString(key)
-        var current: AnyClass? = object_getClass(object)
-        while let cls = current {
-            if class_getInstanceMethod(cls, getter) != nil {
-                return true
-            }
-            var count: UInt32 = 0
-            if let ivars = class_copyIvarList(cls, &count) {
-                defer { free(ivars) }
-                for index in 0..<Int(count) {
-                    guard let raw = ivar_getName(ivars[index]) else { continue }
-                    let name = String(cString: raw)
-                    if name == key || name == "_" + key {
-                        return true
-                    }
-                }
-            }
-            current = class_getSuperclass(cls)
-        }
-        return false
+    private static func invoke(_ object: NSObject, key: String) -> AnyObject? {
+        var ok: Int32 = 0
+        let pointer = key.withCString { playDisplayInvokeGetter(object, $0, &ok) }
+        guard ok != 0, let pointer else { return nil }
+        return Unmanaged<AnyObject>.fromOpaque(pointer).takeUnretainedValue()
     }
 }
+
+@_silgen_name("PlayDisplayInvokeGetter")
+private func playDisplayInvokeGetter(
+    _ object: AnyObject,
+    _ key: UnsafePointer<CChar>,
+    _ ok: UnsafeMutablePointer<Int32>
+) -> UnsafeRawPointer?

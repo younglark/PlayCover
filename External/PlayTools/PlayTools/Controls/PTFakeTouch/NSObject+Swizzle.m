@@ -301,9 +301,63 @@ bool menuWasCreated = false;
  of code and complexity. I'm not sure this trade-off is "worth it", at least at the time of writing.
  */
 
+// valueForKey: on FBSSceneSettings displayConfiguration raises NSUnknownKeyException.
+// Call a zero-arg getter only when its encoding matches, and swallow NSException.
+id PlayDisplayInvokeGetter(id object, const char *key, int *ok);
+id PlayDisplayInvokeGetter(id object, const char *key, int *ok) {
+    if (ok != NULL) {
+        *ok = 0;
+    }
+    if (object == nil || key == NULL) {
+        return nil;
+    }
+    SEL sel = sel_registerName(key);
+    Method method = class_getInstanceMethod(object_getClass(object), sel);
+    if (method == NULL || method_getNumberOfArguments(method) != 2) {
+        return nil;
+    }
+    const char *encoding = method_getTypeEncoding(method);
+    if (encoding == NULL) {
+        return nil;
+    }
+    @try {
+        if (encoding[0] == '@') {
+            id (*fn)(id, SEL) = (id (*)(id, SEL))method_getImplementation(method);
+            id value = fn(object, sel);
+            if (ok != NULL) {
+                *ok = 1;
+            }
+            return value;
+        }
+        if (strncmp(encoding, "{CGRect=", 8) == 0) {
+            CGRect (*fn)(id, SEL) = (CGRect (*)(id, SEL))method_getImplementation(method);
+            if (ok != NULL) {
+                *ok = 1;
+            }
+            return [NSValue valueWithCGRect:fn(object, sel)];
+        }
+        if (strncmp(encoding, "{CGSize=", 8) == 0) {
+            CGSize (*fn)(id, SEL) = (CGSize (*)(id, SEL))method_getImplementation(method);
+            if (ok != NULL) {
+                *ok = 1;
+            }
+            return [NSValue valueWithCGSize:fn(object, sel)];
+        }
+    } @catch (__unused NSException *exception) {
+        if (ok != NULL) {
+            *ok = 0;
+        }
+        return nil;
+    }
+    return nil;
+}
+
 @implementation PTSwizzleLoader
 + (void)load {
     // This might need refactor soon
+    // Logged size hooks are frame/bounds/nativeBounds/size and the Default variants.
+    // hook_boundsResizable is not one of them.
+    BOOL playDisplayLoggedSizeHook = NO;
     if(@available(iOS 16.3, *)) {
         if ([[PlaySettings shared] resizableWindow]) {
             [objc_getClass("_UIApplicationInfoParser") swizzleInstanceMethod:NSSelectorFromString(@"requiresFullScreen") withMethod:@selector(hook_requiresFullScreen)];
@@ -342,6 +396,7 @@ bool menuWasCreated = false;
                 [objc_getClass("UIScreen") swizzleInstanceMethod:@selector(nativeScale) withMethod:@selector(hook_nativeScale)];
                 [objc_getClass("UIScreen") swizzleInstanceMethod:@selector(scale) withMethod:@selector(hook_scale)];   
             }
+            playDisplayLoggedSizeHook = YES;
         }
         else {
             if ([[PlaySettings shared] windowFixMethod] == 1) {
@@ -366,6 +421,7 @@ bool menuWasCreated = false;
                 
                 [objc_getClass("UIScreen") swizzleInstanceMethod:@selector(nativeScale) withMethod:@selector(hook_nativeScale)];
                 [objc_getClass("UIScreen") swizzleInstanceMethod:@selector(scale) withMethod:@selector(hook_scale)];
+                playDisplayLoggedSizeHook = YES;
             }
         }
     } 
@@ -377,10 +433,11 @@ bool menuWasCreated = false;
                     [objc_getClass("FBSSceneSettings") swizzleInstanceMethod:@selector(frame) withMethod:@selector(hook_frame)];
                 [objc_getClass("FBSSceneSettings") swizzleInstanceMethod:@selector(bounds) withMethod:@selector(hook_bounds)];
                 [objc_getClass("FBSDisplayMode") swizzleInstanceMethod:@selector(size) withMethod:@selector(hook_size)];
+                playDisplayLoggedSizeHook = YES;
             }
     }
 
-    [PlayDisplayProbe noteHookMatrix];
+    [PlayDisplayProbe noteHookMatrixWithLoggedSizeHook:playDisplayLoggedSizeHook];
 
     [objc_getClass("_UIMenuBuilder") swizzleInstanceMethod:sel_getUid("initWithRootMenu:") withMethod:@selector(initWithRootMenuHook:)];
     [objc_getClass("IOSViewController") swizzleInstanceMethod:@selector(prefersPointerLocked) withMethod:@selector(hook_prefersPointerLocked)];
