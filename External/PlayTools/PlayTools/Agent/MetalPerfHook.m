@@ -1098,7 +1098,12 @@ static NSDictionary<NSString *, id> *pt_collectProcessMetrics(void) {
         device = MTLCreateSystemDefaultDevice();
     }
     uint64_t currentAllocated = device ? (uint64_t)device.currentAllocatedSize : 0;
-    uint64_t recommendedMax = device ? (uint64_t)device.recommendedMaxWorkingSetSize : 0;
+    uint64_t recommendedMax = 0;
+    if (device) {
+        if (@available(iOS 16.0, *)) {
+            recommendedMax = (uint64_t)device.recommendedMaxWorkingSetSize;
+        }
+    }
 
     return @{
         @"ok": @YES,

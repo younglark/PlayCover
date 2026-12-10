@@ -20,11 +20,12 @@ private struct CLIOptions {
     var hudLog = false
     var relaunch = false
     var openResult = false
+    var profile: String = "gpu"
     var positional: [String] = []
 }
 
 private enum CommandParser {
-    static let version = "0.3.0"
+    static let version = "0.4.0"
 
     static func printHelp() {
         let text = """
@@ -47,6 +48,8 @@ private enum CommandParser {
           playcover-ctl gputrace launch [--bundle-id <id>] [--app <path>] [--hud-log] [--relaunch] [--timeout 15]
           playcover-ctl gputrace [capture] [--bundle-id <id>] [--pid <pid>] [--frames 1] [--timeout 10] [-o <path.gputrace>] [--open]
           playcover-ctl gputrace inspect <path.gputrace> [--top 25]
+          playcover-ctl trace [record] [--profile gpu|cpu|memory|full] [--duration 5] [--bundle-id <id>] [--pid <pid>] [-o <path.trace>] [--top 15] [--open]
+          playcover-ctl trace inspect <path.trace> [--top 15]
           playcover-ctl --help | --version
         """
         FileHandle.standardOutput.write(Data((text + "\n").utf8))
@@ -135,6 +138,8 @@ private enum CommandParser {
                 opts.relaunch = true
             case "--open":
                 opts.openResult = true
+            case "--profile":
+                opts.profile = nextValue(for: arg)
             case "-h", "--help":
                 printHelp()
                 exit(0)
@@ -477,6 +482,36 @@ case "gputrace":
         GPUTRaceCommands.runInspect(gpOpts)
     default:
         CLIOutput.fail(code: "invalid_arguments", message: "Unknown gputrace subcommand: \(sub)")
+    }
+case "trace":
+    let subArgs = Array(args.dropFirst())
+    let sub: String
+    let flagArgs: [String]
+    if let first = subArgs.first, !first.hasPrefix("-") {
+        sub = first
+        flagArgs = Array(subArgs.dropFirst())
+    } else {
+        sub = "record"
+        flagArgs = subArgs
+    }
+    let opts = CommandParser.parseFlags(flagArgs)
+    let traceOpts = TraceCLIOptions(
+        bundleId: opts.bundleId,
+        pid: opts.pid,
+        outputPath: opts.outputPath,
+        profile: opts.profile,
+        duration: opts.duration.map { max(1, Int($0.rounded())) } ?? 5,
+        top: opts.top ?? 15,
+        openResult: opts.openResult,
+        inspectPath: opts.positional.first
+    )
+    switch sub {
+    case "record":
+        TraceCommands.runRecord(traceOpts)
+    case "inspect":
+        TraceCommands.runInspect(traceOpts)
+    default:
+        CLIOutput.fail(code: "invalid_arguments", message: "Unknown trace subcommand: \(sub)")
     }
 default:
     CLIOutput.fail(code: "invalid_arguments", message: "Unknown command: \(command)")

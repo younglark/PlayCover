@@ -101,6 +101,7 @@
 		C1D2E3F405060708090A0B08 /* Output.swift in Sources */ = {isa = PBXBuildFile; fileRef = C1D2E3F405060708090A0B07 /* Output.swift */; };
 		C1D2E3F405060708090A0B22 /* PerfCommands.swift in Sources */ = {isa = PBXBuildFile; fileRef = C1D2E3F405060708090A0B21 /* PerfCommands.swift */; };
 		C1D2E3F405060708090A0B24 /* GPUTRaceCommands.swift in Sources */ = {isa = PBXBuildFile; fileRef = C1D2E3F405060708090A0B23 /* GPUTRaceCommands.swift */; };
+		C1D2E3F405060708090A0B26 /* TraceCommands.swift in Sources */ = {isa = PBXBuildFile; fileRef = C1D2E3F405060708090A0B25 /* TraceCommands.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -219,6 +220,7 @@
 		C1D2E3F405060708090A0B07 /* Output.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Output.swift; sourceTree = "<group>"; };
 		C1D2E3F405060708090A0B21 /* PerfCommands.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PerfCommands.swift; sourceTree = "<group>"; };
 		C1D2E3F405060708090A0B23 /* GPUTRaceCommands.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GPUTRaceCommands.swift; sourceTree = "<group>"; };
+		C1D2E3F405060708090A0B25 /* TraceCommands.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TraceCommands.swift; sourceTree = "<group>"; };
 		C1D2E3F405060708090A0B10 /* playcover-ctl */ = {isa = PBXFileReference; explicitFileType = "compiled.mach-o.executable"; includeInIndex = 0; path = "playcover-ctl"; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
 
@@ -437,6 +439,7 @@
 				C1D2E3F405060708090A0B07 /* Output.swift */,
 				C1D2E3F405060708090A0B21 /* PerfCommands.swift */,
 				C1D2E3F405060708090A0B23 /* GPUTRaceCommands.swift */,
+				C1D2E3F405060708090A0B25 /* TraceCommands.swift */,
 			);
 			path = PlayCoverCLI;
 			sourceTree = "<group>";
@@ -780,6 +783,7 @@
 				C1D2E3F405060708090A0B08 /* Output.swift in Sources */,
 				C1D2E3F405060708090A0B22 /* PerfCommands.swift in Sources */,
 				C1D2E3F405060708090A0B24 /* GPUTRaceCommands.swift in Sources */,
+				C1D2E3F405060708090A0B26 /* TraceCommands.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
