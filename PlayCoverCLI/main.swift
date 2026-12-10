@@ -1,0 +1,343 @@
+import Darwin
+import Foundation
+
+private struct CLIOptions {
+    var bundleId: String?
+    var pid: Int32?
+    var outputPath: String?
+    var source: String = "auto"
+    var duration: Double?
+    var fps: Int = 30
+    var maxDuration: Double = 300
+}
+
+private enum CommandParser {
+    static let version = "0.1.0"
+
+    static func printHelp() {
+        let text = """
+        playcover-ctl \(version) — PlayCover zero-TCC Agent CLI
+
+        USAGE:
+          playcover-ctl list [--bundle-id <id>] [--pid <pid>]
+          playcover-ctl screenshot [--bundle-id <id>] [--pid <pid>] [-o <path>] [--source auto|metal|uikit]
+          playcover-ctl record --duration <sec> [--bundle-id <id>] [--pid <pid>] [-o <path>] [--fps 30]
+          playcover-ctl record start [--bundle-id <id>] [--pid <pid>] [-o <path>] [--fps 30] [--max-duration 300]
+          playcover-ctl record status [--bundle-id <id>] [--pid <pid>]
+          playcover-ctl record stop [--bundle-id <id>] [--pid <pid>] [-o <path>]
+          playcover-ctl --help | --version
+        """
+        FileHandle.standardOutput.write(Data((text + "\n").utf8))
+    }
+
+    static func parseFlags(_ args: [String]) -> CLIOptions {
+        var opts = CLIOptions()
+        var index = 0
+
+        func nextValue(for flag: String) -> String {
+            index += 1
+            guard index < args.count else {
+                CLIOutput.fail(code: "invalid_arguments", message: "Missing value for \(flag)")
+            }
+            return args[index]
+        }
+
+        while index < args.count {
+            let arg = args[index]
+            switch arg {
+            case "--bundle-id":
+                opts.bundleId = nextValue(for: arg)
+            case "--pid":
+                let raw = nextValue(for: arg)
+                guard let parsed = Int32(raw), parsed > 0 else {
+                    CLIOutput.fail(code: "invalid_arguments", message: "Invalid --pid: \(raw)")
+                }
+                opts.pid = parsed
+            case "-o", "--output":
+                opts.outputPath = nextValue(for: arg)
+            case "--source":
+                opts.source = nextValue(for: arg)
+            case "--duration":
+                let raw = nextValue(for: arg)
+                guard let parsed = Double(raw), parsed > 0 else {
+                    CLIOutput.fail(code: "invalid_arguments", message: "Invalid --duration: \(raw)")
+                }
+                opts.duration = parsed
+            case "--fps":
+                let raw = nextValue(for: arg)
+                guard let parsed = Int(raw), (1...60).contains(parsed) else {
+                    CLIOutput.fail(code: "invalid_arguments", message: "Invalid --fps (expected 1..60): \(raw)")
+                }
+                opts.fps = parsed
+            case "--max-duration":
+                let raw = nextValue(for: arg)
+                guard let parsed = Double(raw), parsed > 0 else {
+                    CLIOutput.fail(code: "invalid_arguments", message: "Invalid --max-duration: \(raw)")
+                }
+                opts.maxDuration = parsed
+            case "-h", "--help":
+                printHelp()
+                exit(0)
+            default:
+                CLIOutput.fail(code: "invalid_arguments", message: "Unknown option: \(arg)")
+            }
+            index += 1
+        }
+        return opts
+    }
+}
+
+private enum Commands {
+    static func runList(_ opts: CLIOptions) {
+        var sessions = SessionDiscovery.discoverLiveSessions(includeWindow: true)
+        if let pid = opts.pid {
+            sessions = sessions.filter { $0.record.pid == pid }
+        }
+        if let bid = opts.bundleId, !bid.isEmpty {
+            sessions = sessions.filter { $0.record.bundleId == bid }
+        }
+        CLIOutput.printJSON([
+            "ok": true,
+            "count": sessions.count,
+            "sessions": sessions.map { $0.toDictionary() }
+        ])
+    }
+
+    static func runScreenshot(_ opts: CLIOptions) {
+        let target = SessionDiscovery.resolveTarget(bundleId: opts.bundleId, pid: opts.pid)
+        switch HTTPClient.request(
+            method: "POST",
+            port: target.record.port,
+            path: "/v1/screenshot",
+            body: ["source": opts.source],
+            timeout: 8.0
+        ) {
+        case .success(let resp):
+            var payload = resp.json
+            if resp.statusCode == 200, payload["ok"] as? Bool == true {
+                if let customOut = opts.outputPath, let srcPath = payload["path"] as? String {
+                    do {
+                        let finalPath = try CLIOutput.relocateOutputFile(from: srcPath, to: customOut)
+                        payload["path"] = finalPath
+                    } catch {
+                        CLIOutput.fail(
+                            code: "output_write_failed",
+                            message: error.localizedDescription,
+                            extra: ["sourcePath": srcPath]
+                        )
+                    }
+                }
+                CLIOutput.printJSON(payload)
+                return
+            }
+            CLIOutput.printJSON(payload)
+            exit(1)
+        case .failure(let error):
+            CLIOutput.fail(code: "agent_request_failed", message: error.localizedDescription)
+        }
+    }
+
+    static func runRecordStart(_ opts: CLIOptions) {
+        let target = SessionDiscovery.resolveTarget(bundleId: opts.bundleId, pid: opts.pid)
+        switch HTTPClient.request(
+            method: "POST",
+            port: target.record.port,
+            path: "/v1/record/start",
+            body: ["fps": opts.fps, "maxDuration": opts.maxDuration],
+            timeout: 5.0
+        ) {
+        case .success(let resp):
+            var payload = resp.json
+            if resp.statusCode == 200, payload["ok"] as? Bool == true {
+                let recId = payload["recordingId"] as? String ?? ""
+                SessionDiscovery.savePendingRecording(
+                    bundleId: target.record.bundleId,
+                    recordingId: recId,
+                    desiredOutput: opts.outputPath
+                )
+                if let desired = opts.outputPath {
+                    payload["desiredOutput"] = (desired as NSString).expandingTildeInPath
+                }
+                CLIOutput.printJSON(payload)
+                return
+            }
+            CLIOutput.printJSON(payload)
+            exit(1)
+        case .failure(let error):
+            CLIOutput.fail(code: "agent_request_failed", message: error.localizedDescription)
+        }
+    }
+
+    static func runRecordStatus(_ opts: CLIOptions) {
+        let target = SessionDiscovery.resolveTarget(bundleId: opts.bundleId, pid: opts.pid)
+        switch HTTPClient.request(
+            method: "GET",
+            port: target.record.port,
+            path: "/v1/record/status",
+            timeout: 5.0
+        ) {
+        case .success(let resp):
+            CLIOutput.printJSON(resp.json)
+            if resp.statusCode != 200 || (resp.json["ok"] as? Bool != true) {
+                exit(1)
+            }
+        case .failure(let error):
+            CLIOutput.fail(code: "agent_request_failed", message: error.localizedDescription)
+        }
+    }
+
+    static func runRecordStop(_ opts: CLIOptions) {
+        let target = SessionDiscovery.resolveTarget(bundleId: opts.bundleId, pid: opts.pid)
+        let payload = stopRecording(target: target, explicitOutput: opts.outputPath)
+        CLIOutput.printJSON(payload)
+        if payload["ok"] as? Bool != true {
+            exit(1)
+        }
+    }
+
+    static func runRecordDuration(_ opts: CLIOptions) {
+        guard let duration = opts.duration else {
+            CLIOutput.fail(
+                code: "invalid_arguments",
+                message: "Specify --duration <sec> or a subcommand: record start|status|stop"
+            )
+        }
+        let target = SessionDiscovery.resolveTarget(bundleId: opts.bundleId, pid: opts.pid)
+
+        switch HTTPClient.request(
+            method: "POST",
+            port: target.record.port,
+            path: "/v1/record/start",
+            body: ["fps": opts.fps, "maxDuration": duration + 15.0],
+            timeout: 5.0
+        ) {
+        case .success(let resp):
+            guard resp.statusCode == 200, resp.json["ok"] as? Bool == true else {
+                CLIOutput.printJSON(resp.json)
+                exit(1)
+            }
+        case .failure(let error):
+            CLIOutput.fail(code: "agent_request_failed", message: error.localizedDescription)
+        }
+
+        let stopSem = DispatchSemaphore(value: 0)
+        signal(SIGINT, SIG_IGN)
+        signal(SIGTERM, SIG_IGN)
+
+        let sigInt = DispatchSource.makeSignalSource(signal: SIGINT, queue: .global())
+        let sigTerm = DispatchSource.makeSignalSource(signal: SIGTERM, queue: .global())
+        sigInt.setEventHandler { stopSem.signal() }
+        sigTerm.setEventHandler { stopSem.signal() }
+        sigInt.resume()
+        sigTerm.resume()
+
+        let deadline = Date().addingTimeInterval(duration)
+        waitLoop: while Date() < deadline {
+            let remaining = deadline.timeIntervalSinceNow
+            let slice = min(0.5, max(0.01, remaining))
+            if stopSem.wait(timeout: .now() + slice) == .success {
+                CLIOutput.log("Interrupted, stopping recording cleanly...")
+                break waitLoop
+            }
+            switch HTTPClient.request(
+                method: "GET",
+                port: target.record.port,
+                path: "/v1/record/status",
+                timeout: 2.0
+            ) {
+            case .success(let statusResp):
+                if statusResp.json["recording"] as? Bool == false {
+                    break waitLoop
+                }
+            case .failure:
+                break waitLoop
+            }
+        }
+
+        sigInt.cancel()
+        sigTerm.cancel()
+
+        let finalPayload = stopRecording(target: target, explicitOutput: opts.outputPath)
+        CLIOutput.printJSON(finalPayload)
+        if finalPayload["ok"] as? Bool != true {
+            exit(1)
+        }
+    }
+
+    private static func stopRecording(target: LiveSession, explicitOutput: String?) -> [String: Any] {
+        switch HTTPClient.request(
+            method: "POST",
+            port: target.record.port,
+            path: "/v1/record/stop",
+            body: [:],
+            timeout: 15.0
+        ) {
+        case .success(let resp):
+            var payload = resp.json
+            let recId = payload["recordingId"] as? String
+            let savedOut = SessionDiscovery.consumePendingOutput(
+                bundleId: target.record.bundleId,
+                recordingId: recId
+            )
+            let desiredOut = explicitOutput ?? savedOut
+            if resp.statusCode == 200,
+               payload["ok"] as? Bool == true,
+               let desiredOut,
+               let srcPath = payload["path"] as? String {
+                do {
+                    payload["path"] = try CLIOutput.relocateOutputFile(from: srcPath, to: desiredOut)
+                } catch {
+                    return [
+                        "ok": false,
+                        "error": "output_write_failed",
+                        "message": error.localizedDescription,
+                        "sourcePath": srcPath
+                    ]
+                }
+            }
+            return payload
+        case .failure(let error):
+            return [
+                "ok": false,
+                "error": "agent_request_failed",
+                "message": error.localizedDescription
+            ]
+        }
+    }
+}
+
+let args = Array(CommandLine.arguments.dropFirst())
+guard let command = args.first else {
+    CommandParser.printHelp()
+    exit(0)
+}
+
+switch command {
+case "-h", "--help", "help":
+    CommandParser.printHelp()
+case "-v", "--version", "version":
+    CLIOutput.printJSON(["ok": true, "version": CommandParser.version])
+case "list":
+    Commands.runList(CommandParser.parseFlags(Array(args.dropFirst())))
+case "screenshot":
+    Commands.runScreenshot(CommandParser.parseFlags(Array(args.dropFirst())))
+case "record":
+    let subArgs = Array(args.dropFirst())
+    if let sub = subArgs.first, !sub.hasPrefix("-") {
+        let opts = CommandParser.parseFlags(Array(subArgs.dropFirst()))
+        switch sub {
+        case "start":
+            Commands.runRecordStart(opts)
+        case "status":
+            Commands.runRecordStatus(opts)
+        case "stop":
+            Commands.runRecordStop(opts)
+        default:
+            CLIOutput.fail(code: "invalid_arguments", message: "Unknown record subcommand: \(sub)")
+        }
+    } else {
+        Commands.runRecordDuration(CommandParser.parseFlags(subArgs))
+    }
+default:
+    CLIOutput.fail(code: "invalid_arguments", message: "Unknown command: \(command)")
+}

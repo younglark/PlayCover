@@ -358,6 +358,31 @@ if [[ ! -d "$BUILD_APP_PATH" ]]; then
     exit 1
 fi
 
+printf "==> Building playcover-ctl (macOS CLI)...\n"
+xcodebuild \
+    "${XCODEBUILD_PKG_FLAGS[@]}" \
+    -project "$ROOT_DIR/PlayCover.xcodeproj" \
+    -scheme playcover-ctl \
+    -configuration Release \
+    -destination "platform=macOS" \
+    -derivedDataPath "$DERIVED_DATA_PATH" \
+    FASTLANE=1 \
+    LOCAL_BUILD_NO_SIGN=1 \
+    CODE_SIGN_STYLE=Manual \
+    CODE_SIGN_IDENTITY="-" \
+    EXPANDED_CODE_SIGN_IDENTITY_NAME="-" \
+    DEVELOPMENT_TEAM="" \
+    PROVISIONING_PROFILE_SPECIFIER="" \
+    build
+
+BUILD_CLI_PATH="${DERIVED_DATA_PATH}/Build/Products/Release/playcover-ctl"
+if [[ ! -f "$BUILD_CLI_PATH" ]]; then
+    printf "playcover-ctl build output not found: %s\n" "$BUILD_CLI_PATH" >&2
+    exit 1
+fi
+cp -f "$BUILD_CLI_PATH" "${BUILD_APP_PATH}/Contents/MacOS/playcover-ctl"
+chmod +x "${BUILD_APP_PATH}/Contents/MacOS/playcover-ctl"
+
 # PlayCover may copy frameworks without the plugin binary if packaging raced;
 # re-check and restore into the app bundle before signing.
 APP_PLAYTOOLS_FW="${BUILD_APP_PATH}/Contents/Frameworks/PlayTools.framework"
@@ -397,6 +422,10 @@ else
 fi
 
 xattr -dr com.apple.quarantine "$INSTALL_APP_PATH" >/dev/null 2>&1 || true
+
+mkdir -p "${HOME}/bin"
+ln -sf "${INSTALL_APP_PATH}/Contents/MacOS/playcover-ctl" "${HOME}/bin/playcover-ctl"
+printf "==> Linked CLI: %s/bin/playcover-ctl -> %s/Contents/MacOS/playcover-ctl\n" "$HOME" "$INSTALL_APP_PATH"
 
 # Keep system PlayTools in sync (apps inject from ~/Library/Frameworks)
 printf "==> Installing PlayTools framework to ~/Library/Frameworks...\n"

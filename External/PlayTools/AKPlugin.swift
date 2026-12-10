@@ -21,6 +21,7 @@ class AKPlugin: NSObject, Plugin {
     private var registeredLogicalWidth: CGFloat = 0
     private var registeredLogicalHeight: CGFloat = 0
     private let fittedWindows = NSHashTable<NSWindow>.weakObjects()
+    private var occlusionHandlers: [(Bool) -> Void] = []
 
     required override init() {
         super.init()
@@ -79,6 +80,19 @@ class AKPlugin: NSObject, Plugin {
                 }
 
                 self.attachScreenshotAccessoryIfNeeded(to: win)
+        }
+
+        NotificationCenter.default.addObserver(
+            forName: NSWindow.didChangeOcclusionStateNotification,
+            object: nil,
+            queue: .main) { [weak self] notif in
+                guard let self,
+                      let win = notif.object as? NSWindow,
+                      self.isHostAppWindow(win) else { return }
+                let occluded = !win.occlusionState.contains(.visible)
+                for handler in self.occlusionHandlers {
+                    handler(occluded)
+                }
         }
     }
 
@@ -495,6 +509,52 @@ class AKPlugin: NSObject, Plugin {
             for win in NSApplication.shared.windows {
                 self.attachScreenshotAccessoryIfNeeded(to: win)
             }
+        }
+    }
+
+    func hostWindowInfo() -> [String: Any]? {
+        let collect: () -> [String: Any]? = {
+            let win = self.registeredHostWindow ?? NSApplication.shared.windows.first(where: self.isHostAppWindow)
+            guard let win else { return nil }
+            let frame = win.frame
+            let contentBounds = win.contentView?.bounds ?? .zero
+            return [
+                "windowNumber": Int(win.windowNumber),
+                "frame": [
+                    "x": Double(frame.origin.x),
+                    "y": Double(frame.origin.y),
+                    "width": Double(frame.size.width),
+                    "height": Double(frame.size.height)
+                ],
+                "contentSize": [
+                    "width": Double(contentBounds.width),
+                    "height": Double(contentBounds.height)
+                ],
+                "backingScaleFactor": Double(win.backingScaleFactor),
+                "isFullScreen": win.styleMask.contains(.fullScreen),
+                "isMiniaturized": win.isMiniaturized,
+                "isOccluded": !win.occlusionState.contains(.visible),
+                "isKey": win.isKeyWindow
+            ]
+        }
+        if Thread.isMainThread {
+            return collect()
+        }
+        return DispatchQueue.main.sync(execute: collect)
+    }
+
+    func observeHostWindowOcclusion(_ handler: @escaping (Bool) -> Void) {
+        let register = {
+            self.occlusionHandlers.append(handler)
+            let win = self.registeredHostWindow ?? NSApplication.shared.windows.first(where: self.isHostAppWindow)
+            if let win {
+                handler(!win.occlusionState.contains(.visible))
+            }
+        }
+        if Thread.isMainThread {
+            register()
+        } else {
+            DispatchQueue.main.async(execute: register)
         }
     }
 

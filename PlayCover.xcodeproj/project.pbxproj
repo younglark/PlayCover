@@ -95,6 +95,10 @@
 		B68FD80D2ACB642100683778 /* PlayAppExtensions.swift in Sources */ = {isa = PBXBuildFile; fileRef = B68FD80C2ACB642100683778 /* PlayAppExtensions.swift */; };
 		B6AB53C929232B4F00039B2E /* KeyCodeNames.swift in Sources */ = {isa = PBXBuildFile; fileRef = B6AB53C829232B4F00039B2E /* KeyCodeNames.swift */; };
 		B6ABDA2A2971EEF700A46E80 /* ProgressVM.swift in Sources */ = {isa = PBXBuildFile; fileRef = B6ABDA292971EEF700A46E80 /* ProgressVM.swift */; };
+		C1D2E3F405060708090A0B02 /* main.swift in Sources */ = {isa = PBXBuildFile; fileRef = C1D2E3F405060708090A0B01 /* main.swift */; };
+		C1D2E3F405060708090A0B04 /* SessionDiscovery.swift in Sources */ = {isa = PBXBuildFile; fileRef = C1D2E3F405060708090A0B03 /* SessionDiscovery.swift */; };
+		C1D2E3F405060708090A0B06 /* HTTPClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = C1D2E3F405060708090A0B05 /* HTTPClient.swift */; };
+		C1D2E3F405060708090A0B08 /* Output.swift in Sources */ = {isa = PBXBuildFile; fileRef = C1D2E3F405060708090A0B07 /* Output.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -207,6 +211,11 @@
 		B68FD80C2ACB642100683778 /* PlayAppExtensions.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlayAppExtensions.swift; sourceTree = "<group>"; };
 		B6AB53C829232B4F00039B2E /* KeyCodeNames.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeyCodeNames.swift; sourceTree = "<group>"; };
 		B6ABDA292971EEF700A46E80 /* ProgressVM.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProgressVM.swift; sourceTree = "<group>"; };
+		C1D2E3F405060708090A0B01 /* main.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = main.swift; sourceTree = "<group>"; };
+		C1D2E3F405060708090A0B03 /* SessionDiscovery.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SessionDiscovery.swift; sourceTree = "<group>"; };
+		C1D2E3F405060708090A0B05 /* HTTPClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HTTPClient.swift; sourceTree = "<group>"; };
+		C1D2E3F405060708090A0B07 /* Output.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Output.swift; sourceTree = "<group>"; };
+		C1D2E3F405060708090A0B10 /* playcover-ctl */ = {isa = PBXFileReference; explicitFileType = "compiled.mach-o.executable"; includeInIndex = 0; path = "playcover-ctl"; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -222,6 +231,13 @@
 				B44E8CD32C31C50200542038 /* SwiftSoup in Frameworks */,
 				68E48B952957046D00C39879 /* DownloadManager in Frameworks */,
 				B17FD03C28C70C2100B1D4CA /* CoreUI.framework in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		C1D2E3F405060708090A0B12 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -393,6 +409,7 @@
 			children = (
 				6E66B0D0289F57B00099B907 /* Documentation.docc */,
 				8783CFF926B8C52D00171041 /* PlayCover */,
+				C1D2E3F405060708090A0B09 /* PlayCoverCLI */,
 				8783CFF826B8C52D00171041 /* Products */,
 				53841CC826D9D7920021D27C /* Frameworks */,
 			);
@@ -402,8 +419,20 @@
 			isa = PBXGroup;
 			children = (
 				8783CFF726B8C52D00171041 /* PlayCover.app */,
+				C1D2E3F405060708090A0B10 /* playcover-ctl */,
 			);
 			name = Products;
+			sourceTree = "<group>";
+		};
+		C1D2E3F405060708090A0B09 /* PlayCoverCLI */ = {
+			isa = PBXGroup;
+			children = (
+				C1D2E3F405060708090A0B01 /* main.swift */,
+				C1D2E3F405060708090A0B03 /* SessionDiscovery.swift */,
+				C1D2E3F405060708090A0B05 /* HTTPClient.swift */,
+				C1D2E3F405060708090A0B07 /* Output.swift */,
+			);
+			path = PlayCoverCLI;
 			sourceTree = "<group>";
 		};
 		8783CFF926B8C52D00171041 /* PlayCover */ = {
@@ -479,6 +508,22 @@
 			productReference = 8783CFF726B8C52D00171041 /* PlayCover.app */;
 			productType = "com.apple.product-type.application";
 		};
+		C1D2E3F405060708090A0B11 /* playcover-ctl */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = C1D2E3F405060708090A0B14 /* Build configuration list for PBXNativeTarget "playcover-ctl" */;
+			buildPhases = (
+				C1D2E3F405060708090A0B13 /* Sources */,
+				C1D2E3F405060708090A0B12 /* Frameworks */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = "playcover-ctl";
+			productName = "playcover-ctl";
+			productReference = C1D2E3F405060708090A0B10 /* playcover-ctl */;
+			productType = "com.apple.product-type.tool";
+		};
 /* End PBXNativeTarget section */
 
 /* Begin PBXProject section */
@@ -536,6 +581,7 @@
 			projectRoot = "";
 			targets = (
 				8783CFF626B8C52D00171041 /* PlayCover */,
+				C1D2E3F405060708090A0B11 /* playcover-ctl */,
 			);
 		};
 /* End PBXProject section */
@@ -715,6 +761,17 @@
 				B68FD80D2ACB642100683778 /* PlayAppExtensions.swift in Sources */,
 				9272F19E273B74C800DFBEF1 /* AppsVM.swift in Sources */,
 				923421F7275F40300030CD7D /* AppContainer.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		C1D2E3F405060708090A0B13 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				C1D2E3F405060708090A0B02 /* main.swift in Sources */,
+				C1D2E3F405060708090A0B04 /* SessionDiscovery.swift in Sources */,
+				C1D2E3F405060708090A0B06 /* HTTPClient.swift in Sources */,
+				C1D2E3F405060708090A0B08 /* Output.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -955,6 +1012,40 @@
 			};
 			name = Nightly;
 		};
+		C1D2E3F405060708090A0B15 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ARCHS = arm64;
+				CODE_SIGN_IDENTITY = "-";
+				CODE_SIGN_STYLE = Manual;
+				DEAD_CODE_STRIPPING = YES;
+				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+				EXCLUDED_ARCHS = x86_64;
+				MACOSX_DEPLOYMENT_TARGET = 12.0;
+				ONLY_ACTIVE_ARCH = NO;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = macosx;
+				SWIFT_VERSION = 5.0;
+			};
+			name = Release;
+		};
+		C1D2E3F405060708090A0B16 /* Nightly */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ARCHS = arm64;
+				CODE_SIGN_IDENTITY = "-";
+				CODE_SIGN_STYLE = Manual;
+				DEAD_CODE_STRIPPING = YES;
+				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+				EXCLUDED_ARCHS = x86_64;
+				MACOSX_DEPLOYMENT_TARGET = 12.0;
+				ONLY_ACTIVE_ARCH = NO;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = macosx;
+				SWIFT_VERSION = 5.0;
+			};
+			name = Nightly;
+		};
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
@@ -972,6 +1063,15 @@
 			buildConfigurations = (
 				8783D00926B8C52E00171041 /* Release */,
 				9BFBDA6828C95BA500252EB7 /* Nightly */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		C1D2E3F405060708090A0B14 /* Build configuration list for PBXNativeTarget "playcover-ctl" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				C1D2E3F405060708090A0B15 /* Release */,
+				C1D2E3F405060708090A0B16 /* Nightly */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;

@@ -7,6 +7,10 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		A1B2C3D4E5F60718293A4B72 /* AgentServer.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F60718293A4B71 /* AgentServer.swift */; };
+		A1B2C3D4E5F60718293A4B62 /* ScreenRecorder.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F60718293A4B61 /* ScreenRecorder.swift */; };
+		A1B2C3D4E5F60718293A4B42 /* MetalCaptureHook.m in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F60718293A4B41 /* MetalCaptureHook.m */; };
+		A1B2C3D4E5F60718293A4B32 /* MetalCaptureHook.h in Headers */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F60718293A4B31 /* MetalCaptureHook.h */; settings = {ATTRIBUTES = (Public, ); }; };
 		A1B2C3D4E5F60718293A4B22 /* TouchProbe.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F60718293A4B21 /* TouchProbe.swift */; };
 		A1B2C3D4E5F60718293A4B12 /* OCRProbe.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F60718293A4B11 /* OCRProbe.swift */; };
 		A1B2C3D4E5F60718293A4B02 /* ScreenCaptureProbe.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F60718293A4B01 /* ScreenCaptureProbe.swift */; };
@@ -107,6 +111,10 @@
 /* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
+		A1B2C3D4E5F60718293A4B71 /* AgentServer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AgentServer.swift; sourceTree = "<group>"; };
+		A1B2C3D4E5F60718293A4B61 /* ScreenRecorder.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ScreenRecorder.swift; sourceTree = "<group>"; };
+		A1B2C3D4E5F60718293A4B41 /* MetalCaptureHook.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = MetalCaptureHook.m; sourceTree = "<group>"; };
+		A1B2C3D4E5F60718293A4B31 /* MetalCaptureHook.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = MetalCaptureHook.h; sourceTree = "<group>"; };
 		A1B2C3D4E5F60718293A4B21 /* TouchProbe.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TouchProbe.swift; sourceTree = "<group>"; };
 		A1B2C3D4E5F60718293A4B11 /* OCRProbe.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OCRProbe.swift; sourceTree = "<group>"; };
 		A1B2C3D4E5F60718293A4B01 /* ScreenCaptureProbe.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ScreenCaptureProbe.swift; sourceTree = "<group>"; };
@@ -446,6 +454,10 @@
 				A1B2C3D4E5F60718293A4B01 /* ScreenCaptureProbe.swift */,
 				A1B2C3D4E5F60718293A4B11 /* OCRProbe.swift */,
 				A1B2C3D4E5F60718293A4B21 /* TouchProbe.swift */,
+				A1B2C3D4E5F60718293A4B31 /* MetalCaptureHook.h */,
+				A1B2C3D4E5F60718293A4B41 /* MetalCaptureHook.m */,
+				A1B2C3D4E5F60718293A4B61 /* ScreenRecorder.swift */,
+				A1B2C3D4E5F60718293A4B71 /* AgentServer.swift */,
 			);
 			path = Agent;
 			sourceTree = "<group>";
@@ -591,6 +603,7 @@
 				AA719870287A81A000623C15 /* UIEvent+Private.h in Headers */,
 				AA71970E287A44D200623C15 /* PlayLoader.h in Headers */,
 				AA719872287A81A000623C15 /* UITouch+Private.h in Headers */,
+				A1B2C3D4E5F60718293A4B32 /* MetalCaptureHook.h in Headers */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -790,6 +803,9 @@
 				A1B2C3D4E5F60718293A4B02 /* ScreenCaptureProbe.swift in Sources */,
 				A1B2C3D4E5F60718293A4B12 /* OCRProbe.swift in Sources */,
 				A1B2C3D4E5F60718293A4B22 /* TouchProbe.swift in Sources */,
+				A1B2C3D4E5F60718293A4B42 /* MetalCaptureHook.m in Sources */,
+				A1B2C3D4E5F60718293A4B62 /* ScreenRecorder.swift in Sources */,
+				A1B2C3D4E5F60718293A4B72 /* AgentServer.swift in Sources */,
 				9562D1532AB484FD002C329D /* EventAdapter.swift in Sources */,
 				AA7197A2287A481500623C15 /* CircleMenu.swift in Sources */,
 				954389CE2B39F26600B063BB /* ElementView.swift in Sources */,

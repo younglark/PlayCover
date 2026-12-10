@@ -13,6 +13,7 @@ public class PlayCover: NSObject {
 
     @objc static public func launch() {
         quitWhenClose()
+        MetalCaptureHook.install()
         AKInterface.initialize()
         AKInterface.shared?.setupScreenshotButton? {
             ScreenCaptureProbe.captureToClipboard()
@@ -24,6 +25,15 @@ public class PlayCover: NSObject {
         PlayScreen.shared.initialize()
         PlayInput.shared.initialize()
         DiscordIPC.shared.initialize()
+        AgentServer.shared.start()
+        NotificationCenter.default.addObserver(
+            forName: NSNotification.Name(rawValue: "NSApplicationWillTerminateNotification"),
+            object: nil,
+            queue: nil
+        ) { _ in
+            ScreenRecorder.shared.stopRecordingIfNeeded()
+            AgentServer.shared.stop()
+        }
         // Feasibility probes (in-process; env-gated)
         ScreenCaptureProbe.maybeStart()
         OCRProbe.maybeStart()
@@ -82,6 +92,8 @@ public class PlayCover: NSObject {
                 // There is an expiration handler, but idk how to invoke it. Skip for now.
 
                 // Step 3: Terminate
+                ScreenRecorder.shared.stopRecordingIfNeeded()
+                AgentServer.shared.stop()
                 for scene in UIApplication.shared.connectedScenes {
                     scene.delegate?.sceneDidDisconnect?(scene)
                     NotificationCenter.default.post(name: UIScene.didDisconnectNotification,

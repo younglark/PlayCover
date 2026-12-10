@@ -43,4 +43,6 @@ public protocol Plugin: NSObjectProtocol {
     @objc optional func applyWindowGeometry(hostWindow: UnsafeMutableRawPointer,
                                            logicalWidth: CGFloat,
                                            logicalHeight: CGFloat)
+    @objc optional func hostWindowInfo() -> [String: Any]?
+    @objc optional func observeHostWindowOcclusion(_ handler: @escaping (Bool) -> Void)
 }
