@@ -34,4 +34,9 @@ public protocol Plugin: NSObjectProtocol {
     func setupScrollWheel(_ onMoved: @escaping (CGFloat, CGFloat) -> Bool)
     func urlForApplicationWithBundleIdentifier(_ value: String) -> URL?
     func setMenuBarVisible(_ value: Bool)
+    /// Opaque host window. Neither side names UIWindow or NSWindow in this file.
+    @objc optional func applyWindowGeometry(hostWindow: UnsafeMutableRawPointer,
+                                           logicalWidth: CGFloat,
+                                           logicalHeight: CGFloat,
+                                           animate: Bool)
 }

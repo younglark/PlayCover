@@ -97,6 +97,66 @@ public class PlayScreen: NSObject {
                 }
             }
         }
+        // Not the resizable block above. Custom never enters that if, and that block only clears limits.
+        if PlayDisplayState.shared.ownsVirtualPanel {
+            NotificationCenter.default.addObserver(
+                forName: UIWindow.didBecomeKeyNotification,
+                object: nil,
+                queue: .main
+            ) { _ in
+                // An alert can become key. Resolve the game window again instead of using the notification object.
+                PlayScreen.shared.applyVirtualPanelGeometry(animate: false)
+            }
+        }
+    }
+
+    /// Registers the host NSWindow and asks the plugin to fit. animate is false in this slice.
+    func applyVirtualPanelGeometry(animate: Bool) {
+        guard PlayDisplayState.shared.ownsVirtualPanel else { return }
+        guard let host = virtualPanelHostPointer() else { return }
+        let state = PlayDisplayState.shared
+        AKInterface.shared?.applyWindowGeometry?(
+            hostWindow: host,
+            logicalWidth: state.logicalWidth,
+            logicalHeight: state.logicalHeight,
+            animate: animate
+        )
+    }
+
+    /// Foreground key window when it is a real game window; otherwise the first NSWindow that contains one.
+    /// A game window presenting an alert stays eligible. Panels and all-alert windows do not.
+    private func virtualPanelHostPointer() -> UnsafeMutableRawPointer? {
+        if let key = window, isEligibleGameWindow(key),
+           let nsWindow = key.nsWindow, !isPanel(nsWindow) {
+            return Unmanaged.passUnretained(nsWindow).toOpaque()
+        }
+        guard let nsWindows = NSClassFromString("NSApplication")?
+            .value(forKeyPath: "sharedApplication.windows") as? [AnyObject] else { return nil }
+        for candidate in nsWindows {
+            guard let nsWindow = candidate as? NSObject, !isPanel(nsWindow) else { continue }
+            let uiWindows = nsWindow.value(forKeyPath: "uiWindows") as? [UIWindow] ?? []
+            if uiWindows.contains(where: isEligibleGameWindow) {
+                return Unmanaged.passUnretained(nsWindow).toOpaque()
+            }
+        }
+        return nil
+    }
+
+    private func isEligibleGameWindow(_ uiWindow: UIWindow) -> Bool {
+        guard !uiWindow.isHidden else { return false }
+        var controller: UIViewController? = uiWindow.rootViewController
+        while let current = controller {
+            if !(current is UIAlertController) {
+                return true
+            }
+            controller = current.presentedViewController
+        }
+        return false
+    }
+
+    private func isPanel(_ nsWindow: NSObject) -> Bool {
+        guard let panelClass = NSClassFromString("NSPanel") else { return false }
+        return nsWindow.isKind(of: panelClass)
     }
 
     @objc public static func frame(_ rect: CGRect) -> CGRect {

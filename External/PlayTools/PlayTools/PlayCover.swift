@@ -30,7 +30,10 @@ public class PlayCover: NSObject {
         // Forced rotation presents a temporary VC. If a native consent UIAlert is
         // already up, that present/dismiss cycle makes the alert flash white / vanish.
         // Wait until no UIAlertController is presented, then apply orientation.
-        if PlaySettings.shared.displayRotation != 0 {
+        // resolution == 5 owns the panel. That VC would fight the lock, so only this case skips it.
+        if PlaySettings.shared.settingsData.resolution == 5 {
+            PlayScreen.shared.applyVirtualPanelGeometry(animate: false)
+        } else if PlaySettings.shared.displayRotation != 0 {
             scheduleDisplayRotation(attemptsLeft: 40)
         }
     }

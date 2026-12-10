@@ -19,6 +19,11 @@ private struct AKAppSettingsData: Codable {
 }
 
 class AKPlugin: NSObject, Plugin {
+    /// Last host pointer from the guest. Fit runs only for this window, after styleMask updates.
+    private var registeredHostWindow: UnsafeMutableRawPointer?
+    private var registeredLogicalWidth: CGFloat = 0
+    private var registeredLogicalHeight: CGFloat = 0
+
     required override init() {
         super.init()
         if let window = NSApplication.shared.windows.first {
@@ -69,7 +74,39 @@ class AKPlugin: NSObject, Plugin {
                 if let aspectRatio = self.aspectRatioSetting {
                     win.contentAspectRatio = aspectRatio
                 }
+
+                if let registered = self.registeredHostWindow,
+                   Unmanaged.passUnretained(win).toOpaque() == registered {
+                    self.runHostFitGate(win,
+                                        logicalWidth: self.registeredLogicalWidth,
+                                        logicalHeight: self.registeredLogicalHeight)
+                }
         }
+    }
+
+    func applyWindowGeometry(hostWindow: UnsafeMutableRawPointer,
+                             logicalWidth: CGFloat,
+                             logicalHeight: CGFloat,
+                             animate: Bool) {
+        // Positive setFrame is not this slice, so animate is unused.
+        _ = animate
+        registeredHostWindow = hostWindow
+        registeredLogicalWidth = logicalWidth
+        registeredLogicalHeight = logicalHeight
+        let window = Unmanaged<NSWindow>.fromOpaque(hostWindow).takeUnretainedValue()
+        runHostFitGate(window, logicalWidth: logicalWidth, logicalHeight: logicalHeight)
+    }
+
+    /// Negative gate only. Does not setFrame, set contentAspectRatio, or record a dedup target.
+    private func runHostFitGate(_ window: NSWindow, logicalWidth: CGFloat, logicalHeight: CGFloat) {
+        if logicalWidth <= 0 || logicalHeight <= 0 {
+            NSLog("%@", "[PlayDisplay] host fit skipped nonpositive logical size" as NSString)
+            return
+        }
+        if window.styleMask.contains(.fullScreen) {
+            return
+        }
+        NSLog("%@", "[PlayDisplay] host fit deferred until size hooks match logicalSize" as NSString)
     }
 
     var screenCount: Int {

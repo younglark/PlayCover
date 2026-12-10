@@ -134,4 +134,48 @@ struct AppSettingsData: Codable {
     var resizableAspectRatioHeight = 0
     var blockSleepSpamming = false
     var ignoreUnityKeyboardInitializationError = false
+    // Absent on old plists. Not a compatibility switch. Guest does not swap axes.
+    var customInverseAxesMigrated = false
+
+    init() {}
+
+    // Old keys stay required. A missing one fails the whole decode and PlaySettings falls back to defaults.
+    // Only the new latch may be absent.
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        keymapping = try container.decode(Bool.self, forKey: .keymapping)
+        sensitivity = try container.decode(Float.self, forKey: .sensitivity)
+        disableTimeout = try container.decode(Bool.self, forKey: .disableTimeout)
+        iosDeviceModel = try container.decode(String.self, forKey: .iosDeviceModel)
+        windowWidth = try container.decode(Int.self, forKey: .windowWidth)
+        windowHeight = try container.decode(Int.self, forKey: .windowHeight)
+        customScaler = try container.decode(Double.self, forKey: .customScaler)
+        resolution = try container.decode(Int.self, forKey: .resolution)
+        aspectRatio = try container.decode(Int.self, forKey: .aspectRatio)
+        displayRotation = try container.decode(Int.self, forKey: .displayRotation)
+        notch = try container.decode(Bool.self, forKey: .notch)
+        bypass = try container.decode(Bool.self, forKey: .bypass)
+        discordActivity = try container.decode(DiscordActivity.self, forKey: .discordActivity)
+        version = try container.decode(String.self, forKey: .version)
+        playChain = try container.decode(Bool.self, forKey: .playChain)
+        playChainDebugging = try container.decode(Bool.self, forKey: .playChainDebugging)
+        inverseScreenValues = try container.decode(Bool.self, forKey: .inverseScreenValues)
+        windowFixMethod = try container.decode(Int.self, forKey: .windowFixMethod)
+        rootWorkDir = try container.decode(Bool.self, forKey: .rootWorkDir)
+        noKMOnInput = try container.decode(Bool.self, forKey: .noKMOnInput)
+        enableScrollWheel = try container.decode(Bool.self, forKey: .enableScrollWheel)
+        hideTitleBar = try container.decode(Bool.self, forKey: .hideTitleBar)
+        floatingWindow = try container.decode(Bool.self, forKey: .floatingWindow)
+        checkMicPermissionSync = try container.decode(Bool.self, forKey: .checkMicPermissionSync)
+        limitMotionUpdateFrequency = try container.decode(Bool.self, forKey: .limitMotionUpdateFrequency)
+        disableBuiltinMouse = try container.decode(Bool.self, forKey: .disableBuiltinMouse)
+        resizableAspectRatioType = try container.decode(Int.self, forKey: .resizableAspectRatioType)
+        resizableAspectRatioWidth = try container.decode(Int.self, forKey: .resizableAspectRatioWidth)
+        resizableAspectRatioHeight = try container.decode(Int.self, forKey: .resizableAspectRatioHeight)
+        blockSleepSpamming = try container.decode(Bool.self, forKey: .blockSleepSpamming)
+        ignoreUnityKeyboardInitializationError = try container.decode(
+            Bool.self, forKey: .ignoreUnityKeyboardInitializationError)
+        customInverseAxesMigrated = try container.decodeIfPresent(
+            Bool.self, forKey: .customInverseAxesMigrated) ?? false
+    }
 }

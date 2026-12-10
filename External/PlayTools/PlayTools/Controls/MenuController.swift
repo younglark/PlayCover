@@ -52,6 +52,15 @@ extension UIApplication {
         Toast.showHint(title: "Log marked")
     }
 
+    /// Custom menu path. Writes PlayDisplayState only. Does not present, and does not store the index in displayRotation.
+    @objc
+    func applyVirtualPanelRotation(_ sender: AnyObject) {
+        guard let command = sender as? UICommand,
+              let dict = command.propertyList as? [String: Any],
+              let index = dict["rotationIndex"] as? Int else { return }
+        PlayDisplayState.shared.applyMenuIndex(index)
+    }
+
     @objc
     func rotateView(_ sender: AnyObject) {
         for scene in connectedScenes {
@@ -252,13 +261,16 @@ class MenuController {
             )
         }
 
-        // Every rotation item calls the *same selector*, passing its index in propertyList
+        // Menu index 0...3 is not displayRotation. Custom writes PlayDisplayState; other resolutions still present the VC.
+        let rotationAction = PlayDisplayState.shared.ownsVirtualPanel
+            ? #selector(UIApplication.applyVirtualPanelRotation(_:))
+            : #selector(UIApplication.rotateView(_:))
         let rotationMenuItems = [
             "Landscape Left (0°)", "Portrait (90°)", "Landscape Right (180°)", "Portrait Upside Down (270°)"
         ].enumerated().map { (index, title) in
             UIKeyCommand(
                 title: title, image: nil,
-                action: #selector(UIApplication.rotateView(_:)),
+                action: rotationAction,
                 input: "\(index + 1)",
                 modifierFlags: [.command, .shift], // ⌘⇧1–4
                 propertyList: ["rotationIndex": index]

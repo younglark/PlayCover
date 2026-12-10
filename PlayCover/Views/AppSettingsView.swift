@@ -296,6 +296,8 @@ struct GraphicsView: View {
                         } onDecrement: {
                             customHeight -= 1
                         }
+                        Text(customRenderPixels)
+                            .foregroundColor(.secondary)
                     } else if settings.settings.resolution >= 2 && settings.settings.resolution <= 4 {
                         Text("settings.picker.aspectRatio")
                         Spacer()
@@ -461,12 +463,34 @@ struct GraphicsView: View {
             width = 1920
         }
 
-        settings.settings.windowWidth = width
-        settings.settings.windowHeight = height
-        settings.settings.customScaler = customScaler
+        var updated = settings.settings
+        updated.windowWidth = width
+        updated.windowHeight = height
+        updated.customScaler = customScaler
+        // Same assignment as the typed size. Latch Custom and do not swap, or the next launch would.
+        if updated.resolution == 5 {
+            updated.customInverseAxesMigrated = true
+        }
+        settings.settings = updated
 
         showResolutionWarning = Double(width * height) * customScaler >= 2621440 * 2.0
         // Tends to crash when the number of pixels exceeds that
+    }
+
+    /// width * stored scaler × height * stored scaler. Not the rounded scale hook.
+    private var customRenderPixels: String {
+        let pixelWidth = Double(customWidth) * customScaler
+        let pixelHeight = Double(customHeight) * customScaler
+        return "\(Self.pixelText(pixelWidth)) × \(Self.pixelText(pixelHeight))"
+    }
+
+    private static func pixelText(_ value: Double) -> String {
+        guard value.isFinite else { return "0" }
+        let whole = value.rounded()
+        if abs(value - whole) < 0.000_001, whole >= Double(Int.min), whole <= Double(Int.max) {
+            return String(Int(whole))
+        }
+        return String(format: "%.1f", value)
     }
 
     func getWidthFromAspectRatio(_ height: Int) -> Int {

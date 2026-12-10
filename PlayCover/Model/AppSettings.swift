@@ -54,6 +54,8 @@ struct AppSettingsData: Codable {
     var resizableAspectRatioHeight = 0
     var blockSleepSpamming = false
     var ignoreUnityKeyboardInitializationError = false
+    /// Absent on old plists. Not a compatibility switch. Runtime geometry does not read it.
+    var customInverseAxesMigrated = false
 
     init() {}
 
@@ -97,6 +99,8 @@ struct AppSettingsData: Codable {
         blockSleepSpamming = try container.decodeIfPresent(Bool.self, forKey: .blockSleepSpamming) ?? false
         ignoreUnityKeyboardInitializationError = try container.decodeIfPresent(
             Bool.self, forKey: .ignoreUnityKeyboardInitializationError) ?? false
+        customInverseAxesMigrated = try container.decodeIfPresent(Bool.self,
+                                                                  forKey: .customInverseAxesMigrated) ?? false
     }
 }
 
@@ -134,7 +138,8 @@ class AppSettings {
         var defaults = AppSettingsData()
         defaults.bundleIdentifier = info.bundleIdentifier
         settings = defaults
-        if !decode() {
+        let decoded = decode()
+        if !decoded {
             preserveUnreadableSettingsIfPresent()
             encode()
         }
@@ -142,6 +147,32 @@ class AppSettings {
         if settings.bundleIdentifier != info.bundleIdentifier {
             settings.bundleIdentifier = info.bundleIdentifier
         }
+        // Direct assignment in init does not run didSet. The method below does, so the latch is written.
+        if decoded {
+            migrateCustomInverseAxesIfNeeded()
+        }
+    }
+
+    /// Disk is already Custom, and the latch key is absent (decoded as false). Inverse true swaps once.
+    /// Every resolution == 5 file, including inverse false, gets the latch. Other resolutions are left alone.
+    private func migrateCustomInverseAxesIfNeeded() {
+        guard settings.resolution == 5, !settings.customInverseAxesMigrated else { return }
+        var updated = settings
+        let beforeWidth = updated.windowWidth
+        let beforeHeight = updated.windowHeight
+        let swapped = updated.inverseScreenValues
+        if swapped {
+            updated.windowWidth = beforeHeight
+            updated.windowHeight = beforeWidth
+        }
+        updated.customInverseAxesMigrated = true
+        settings = updated
+        let wrote = encode()
+        Log.shared.log(
+            "[PlayDisplay] migrate bundle=\(info.bundleIdentifier) swapped=\(swapped) " +
+            "before=\(beforeWidth)x\(beforeHeight) after=\(updated.windowWidth)x\(updated.windowHeight) " +
+            "flag=\(updated.customInverseAxesMigrated) wrote=\(wrote)"
+        )
     }
 
     public func sync() {
