@@ -8,6 +8,7 @@
 #import <Foundation/Foundation.h>
 #import <objc/runtime.h>
 #import <UIKit/UIKit.h>
+#import "PlaySandbox.h"
 #import <PlayTools/PlayTools-Swift.h>
 
 __attribute__((visibility("hidden")))
@@ -253,7 +254,7 @@ __attribute__((visibility("hidden")))
     // [objc_getClass("UIWindow") swizzleInstanceMethod:@selector(canResizeToFitContent) withMethod:@selector(pm_return_true)];
     
     // Block UIAlertController presentation to bypass Endfield jailbreak message
-    NSString *bundleID = [[NSBundle mainBundle] bundleIdentifier];
+    NSString *bundleID = PlaySandboxOriginalBundleID();
     if ([bundleID isEqualToString:@"com.gryphline.endfield.ios"] ||
         [bundleID isEqualToString:@"com.hypergryph.endfield"]) {
         [self debugLogger:@"loading UIAlertController bypass"];

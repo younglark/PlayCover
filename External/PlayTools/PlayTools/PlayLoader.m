@@ -9,6 +9,7 @@
 
 #import "PlayLoader.h"
 #import "MetalGPUTRaceCapture.h"
+#import "PlaySandbox.h"
 #import <PlayTools/PlayTools-Swift.h>
 #import <sys/utsname.h>
 #import "NSObject+Swizzle.h"
@@ -150,12 +151,58 @@ DYLD_INTERPOSE(pt_dyld_get_active_platform, dyld_get_active_platform)
 // This allows us to intercept keychain requests and return our own data
 
 // Use the implementations from PlayKeychain
+static OSStatus pt_SecItemCopyMatching(CFDictionaryRef query, CFTypeRef *result);
+static OSStatus pt_SecItemAdd(CFDictionaryRef attributes, CFTypeRef *result);
+static OSStatus pt_SecItemUpdate(CFDictionaryRef query, CFDictionaryRef attributesToUpdate);
+static OSStatus pt_SecItemDelete(CFDictionaryRef query);
+static SecKeyRef pt_SecKeyCreateRandomKey(CFDictionaryRef parameters, CFErrorRef *error);
+static OSStatus pt_SecKeyGeneratePair(CFDictionaryRef parameters, SecKeyRef *publicKey, SecKeyRef *privateKey);
+
+typedef OSStatus (*pc_sec_copy_fn)(CFDictionaryRef, CFTypeRef *);
+typedef OSStatus (*pc_sec_add_fn)(CFDictionaryRef, CFTypeRef *);
+typedef OSStatus (*pc_sec_update_fn)(CFDictionaryRef, CFDictionaryRef);
+typedef OSStatus (*pc_sec_delete_fn)(CFDictionaryRef);
+typedef SecKeyRef (*pc_sec_rand_key_fn)(CFDictionaryRef, CFErrorRef *);
+typedef OSStatus (*pc_sec_gen_pair_fn)(CFDictionaryRef, SecKeyRef *, SecKeyRef *);
+
+__attribute__((used)) static struct { const void *replacement; const void *replacee; } _interpose_SecItemCopyMatching
+    __attribute__((section("__DATA,__interpose"))) = {
+        (const void *)(unsigned long)&pt_SecItemCopyMatching,
+        (const void *)(unsigned long)&SecItemCopyMatching,
+};
+__attribute__((used)) static struct { const void *replacement; const void *replacee; } _interpose_SecItemAdd
+    __attribute__((section("__DATA,__interpose"))) = {
+        (const void *)(unsigned long)&pt_SecItemAdd,
+        (const void *)(unsigned long)&SecItemAdd,
+};
+__attribute__((used)) static struct { const void *replacement; const void *replacee; } _interpose_SecItemUpdate
+    __attribute__((section("__DATA,__interpose"))) = {
+        (const void *)(unsigned long)&pt_SecItemUpdate,
+        (const void *)(unsigned long)&SecItemUpdate,
+};
+__attribute__((used)) static struct { const void *replacement; const void *replacee; } _interpose_SecItemDelete
+    __attribute__((section("__DATA,__interpose"))) = {
+        (const void *)(unsigned long)&pt_SecItemDelete,
+        (const void *)(unsigned long)&SecItemDelete,
+};
+__attribute__((used)) static struct { const void *replacement; const void *replacee; } _interpose_SecKeyCreateRandomKey
+    __attribute__((section("__DATA,__interpose"))) = {
+        (const void *)(unsigned long)&pt_SecKeyCreateRandomKey,
+        (const void *)(unsigned long)&SecKeyCreateRandomKey,
+};
+__attribute__((used)) static struct { const void *replacement; const void *replacee; } _interpose_SecKeyGeneratePair
+    __attribute__((section("__DATA,__interpose"))) = {
+        (const void *)(unsigned long)&pt_SecKeyGeneratePair,
+        (const void *)(unsigned long)&SecKeyGeneratePair,
+};
+
 static OSStatus pt_SecItemCopyMatching(CFDictionaryRef query, CFTypeRef *result) {
     OSStatus retval;
-    if ([[PlaySettings shared] playChain]) {
+    if (PlaySandboxIsActive() || [[PlaySettings shared] playChain]) {
         retval = [PlayKeychain copyMatching:(__bridge NSDictionary * _Nonnull)(query) result:result];
     } else {
-        retval = SecItemCopyMatching(query, result);
+        pc_sec_copy_fn real_fn = (pc_sec_copy_fn)pc_bound_replacee(&_interpose_SecItemCopyMatching.replacee);
+        retval = real_fn(query, result);
     }
     if (result != NULL) {
         if ([[PlaySettings shared] playChainDebugging]) {
@@ -168,10 +215,11 @@ static OSStatus pt_SecItemCopyMatching(CFDictionaryRef query, CFTypeRef *result)
 
 static OSStatus pt_SecItemAdd(CFDictionaryRef attributes, CFTypeRef *result) {
     OSStatus retval;
-    if ([[PlaySettings shared] playChain]) {
+    if (PlaySandboxIsActive() || [[PlaySettings shared] playChain]) {
         retval = [PlayKeychain add:(__bridge NSDictionary * _Nonnull)(attributes) result:result];
     } else {
-        retval = SecItemAdd(attributes, result);
+        pc_sec_add_fn real_fn = (pc_sec_add_fn)pc_bound_replacee(&_interpose_SecItemAdd.replacee);
+        retval = real_fn(attributes, result);
     }
     if (result != NULL) {
         if ([[PlaySettings shared] playChainDebugging]) {
@@ -184,10 +232,11 @@ static OSStatus pt_SecItemAdd(CFDictionaryRef attributes, CFTypeRef *result) {
 
 static OSStatus pt_SecItemUpdate(CFDictionaryRef query, CFDictionaryRef attributesToUpdate) {
     OSStatus retval;
-    if ([[PlaySettings shared] playChain]) {
+    if (PlaySandboxIsActive() || [[PlaySettings shared] playChain]) {
         retval = [PlayKeychain update:(__bridge NSDictionary * _Nonnull)(query) attributesToUpdate:(__bridge NSDictionary * _Nonnull)(attributesToUpdate)];
     } else {
-        retval = SecItemUpdate(query, attributesToUpdate);
+        pc_sec_update_fn real_fn = (pc_sec_update_fn)pc_bound_replacee(&_interpose_SecItemUpdate.replacee);
+        retval = real_fn(query, attributesToUpdate);
     }
     if (attributesToUpdate != NULL) {
         if ([[PlaySettings shared] playChainDebugging]) {
@@ -196,15 +245,15 @@ static OSStatus pt_SecItemUpdate(CFDictionaryRef query, CFDictionaryRef attribut
         }
     }
     return retval;
-
 }
 
 static OSStatus pt_SecItemDelete(CFDictionaryRef query) {
     OSStatus retval;
-    if ([[PlaySettings shared] playChain]) {
+    if (PlaySandboxIsActive() || [[PlaySettings shared] playChain]) {
         retval = [PlayKeychain delete:(__bridge NSDictionary * _Nonnull)(query)];
     } else {
-        retval = SecItemDelete(query);
+        pc_sec_delete_fn real_fn = (pc_sec_delete_fn)pc_bound_replacee(&_interpose_SecItemDelete.replacee);
+        retval = real_fn(query);
     }
     if ([[PlaySettings shared] playChainDebugging]) {
         [PlayKeychain debugLogger: [NSString stringWithFormat:@"SecItemDelete: %@", query]];
@@ -214,94 +263,134 @@ static OSStatus pt_SecItemDelete(CFDictionaryRef query) {
 
 static SecKeyRef pt_SecKeyCreateRandomKey(CFDictionaryRef parameters, CFErrorRef *error) {
     SecKeyRef result;
-    if ([[PlaySettings shared] playChain]) {
+    if (PlaySandboxIsActive() || [[PlaySettings shared] playChain]) {
         result = [PlayKeychain keyCreateRandomKey:(__bridge NSDictionary * _Nonnull)(parameters) error:error];
     } else {
-        result = SecKeyCreateRandomKey(parameters, (void *)error);
+        pc_sec_rand_key_fn real_fn = (pc_sec_rand_key_fn)pc_bound_replacee(&_interpose_SecKeyCreateRandomKey.replacee);
+        result = real_fn(parameters, error);
     }
-    
-        if ([[PlaySettings shared] playChainDebugging]) {
-            [PlayKeychain debugLogger: [NSString stringWithFormat:@"SecKeyCreateRandomKey: %@", parameters]];
-            [PlayKeychain debugLogger: [NSString stringWithFormat:@"SecKeyCreateRandomKey result: %@", result]];
-        }
-    
+
+    if ([[PlaySettings shared] playChainDebugging]) {
+        [PlayKeychain debugLogger: [NSString stringWithFormat:@"SecKeyCreateRandomKey: %@", parameters]];
+        [PlayKeychain debugLogger: [NSString stringWithFormat:@"SecKeyCreateRandomKey result: %@", result]];
+    }
+
     return result;
 }
 
 // Deprecated, but some apps might still use it.
 static OSStatus pt_SecKeyGeneratePair(CFDictionaryRef parameters, SecKeyRef *publicKey, SecKeyRef *privateKey) {
     OSStatus retval;
-    if ([[PlaySettings shared] playChain]) {
+    if (PlaySandboxIsActive() || [[PlaySettings shared] playChain]) {
         retval = [PlayKeychain keyGeneratePair:(__bridge NSDictionary * _Nonnull)(parameters) publicKey:(void *)publicKey privateKey:(void *)privateKey];
     } else {
-        retval = SecKeyGeneratePair(parameters, (void *)publicKey, (void *)privateKey);
+        pc_sec_gen_pair_fn real_fn = (pc_sec_gen_pair_fn)pc_bound_replacee(&_interpose_SecKeyGeneratePair.replacee);
+        retval = real_fn(parameters, publicKey, privateKey);
     }
-    
+
     if ([[PlaySettings shared] playChainDebugging]) {
         [PlayKeychain debugLogger: [NSString stringWithFormat:@"SecKeyGeneratePair: %@", parameters]];
         [PlayKeychain debugLogger: [NSString stringWithFormat:@"SecKeyGeneratePair public key result: %@", publicKey != NULL ? *publicKey : nil]];
         [PlayKeychain debugLogger: [NSString stringWithFormat:@"SecKeyGeneratePair private key result: %@", privateKey != NULL ? *privateKey : nil]];
     }
-    
+
     return retval;
 }
-
-DYLD_INTERPOSE(pt_SecItemCopyMatching, SecItemCopyMatching)
-DYLD_INTERPOSE(pt_SecItemAdd, SecItemAdd)
-DYLD_INTERPOSE(pt_SecItemUpdate, SecItemUpdate)
-DYLD_INTERPOSE(pt_SecItemDelete, SecItemDelete)
-DYLD_INTERPOSE(pt_SecKeyCreateRandomKey, SecKeyCreateRandomKey)
-DYLD_INTERPOSE(pt_SecKeyGeneratePair, SecKeyGeneratePair)
 
 static uint8_t ue_status = 0;
 
 static char const* ue_fix_filename(char const* filename) {
-    static char UE_PATTERN[1024] = "//Users/";
-    getlogin_r(UE_PATTERN + 8, sizeof(UE_PATTERN) - 8);
-    
-    char const* p = filename;
-    if (ue_status == 2) {
-        char const* last_p = p;
-        while ((p = strstr(p, UE_PATTERN))) {
-            last_p = ++p;
-        }
-        
-        return last_p;
+    if (filename == NULL || ue_status != 2) {
+        return filename;
     }
 
-    return p;
+    static char UE_PATTERN[1024] = "//Users/";
+    static dispatch_once_t ue_pattern_once;
+    dispatch_once(&ue_pattern_once, ^{
+        getlogin_r(UE_PATTERN + 8, sizeof(UE_PATTERN) - 8);
+    });
+
+    char const* p = filename;
+    char const* last_p = p;
+    while ((p = strstr(p, UE_PATTERN))) {
+        last_p = ++p;
+    }
+    return last_p;
 }
+
+static int pt_open(char const* restrict filename, int oflag, ...);
+static int pt_stat(char const* restrict path, struct stat* restrict buf);
+static int pt_access(char const* path, int mode);
+static int pt_rename(char const* restrict old_name, char const* restrict new_name);
+static int pt_unlink(char const* path);
+
+typedef int (*pc_open_creat_fn)(char const*, int, ...);
+typedef int (*pc_stat_fn)(char const*, struct stat*);
+typedef int (*pc_access_fn)(char const*, int);
+typedef int (*pc_rename_fn)(char const*, char const*);
+typedef int (*pc_unlink_fn)(char const*);
+
+__attribute__((used)) static struct { const void *replacement; const void *replacee; } _interpose_open
+    __attribute__((section("__DATA,__interpose"))) = {
+        (const void *)(unsigned long)&pt_open,
+        (const void *)(unsigned long)&open,
+};
+__attribute__((used)) static struct { const void *replacement; const void *replacee; } _interpose_stat
+    __attribute__((section("__DATA,__interpose"))) = {
+        (const void *)(unsigned long)&pt_stat,
+        (const void *)(unsigned long)&stat,
+};
+__attribute__((used)) static struct { const void *replacement; const void *replacee; } _interpose_access
+    __attribute__((section("__DATA,__interpose"))) = {
+        (const void *)(unsigned long)&pt_access,
+        (const void *)(unsigned long)&access,
+};
+__attribute__((used)) static struct { const void *replacement; const void *replacee; } _interpose_rename
+    __attribute__((section("__DATA,__interpose"))) = {
+        (const void *)(unsigned long)&pt_rename,
+        (const void *)(unsigned long)&rename,
+};
+__attribute__((used)) static struct { const void *replacement; const void *replacee; } _interpose_unlink
+    __attribute__((section("__DATA,__interpose"))) = {
+        (const void *)(unsigned long)&pt_unlink,
+        (const void *)(unsigned long)&unlink,
+};
 
 static int pt_open(char const* restrict filename, int oflag, ... ) {
     filename = ue_fix_filename(filename);
 
-    if (oflag == O_CREAT) {
+    pc_open_creat_fn real_open = (pc_open_creat_fn)pc_bound_replacee(&_interpose_open.replacee);
+    if ((oflag & O_CREAT) != 0) {
         int mod;
         va_list ap;
         va_start(ap, oflag);
         mod = va_arg(ap, int);
         va_end(ap);
 
-        return open(filename, O_CREAT, mod);
+        return real_open(filename, oflag, mod);
     }
 
-    return open(filename, oflag);
+    return real_open(filename, oflag);
 }
 
 static int pt_stat(char const* restrict path, struct stat* restrict buf) {
-    return stat(ue_fix_filename(path), buf);
+    pc_stat_fn real_stat = (pc_stat_fn)pc_bound_replacee(&_interpose_stat.replacee);
+    return real_stat(ue_fix_filename(path), buf);
 }
 
 static int pt_access(char const* path, int mode) {
-    return access(ue_fix_filename(path), mode);
+    pc_access_fn real_access = (pc_access_fn)pc_bound_replacee(&_interpose_access.replacee);
+    return real_access(ue_fix_filename(path), mode);
 }
 
 static int pt_rename(char const* restrict old_name, char const* restrict new_name) {
-    return rename(ue_fix_filename(old_name), ue_fix_filename(new_name));
+    pc_rename_fn real_rename = (pc_rename_fn)pc_bound_replacee(&_interpose_rename.replacee);
+    return real_rename(ue_fix_filename(old_name), ue_fix_filename(new_name));
 }
 
 static int pt_unlink(char const* path) {
-    return unlink(ue_fix_filename(path));
+    pc_unlink_fn real_unlink = (pc_unlink_fn)pc_bound_replacee(&_interpose_unlink.replacee);
+    return real_unlink(ue_fix_filename(path));
 }
 
 static NSMutableDictionary *thread_sleep_counters = nil;
@@ -355,16 +444,12 @@ static int pt_usleep(useconds_t time) {
 }
 
 
-DYLD_INTERPOSE(pt_open, open)
-DYLD_INTERPOSE(pt_stat, stat)
-DYLD_INTERPOSE(pt_access, access)
-DYLD_INTERPOSE(pt_rename, rename)
-DYLD_INTERPOSE(pt_unlink, unlink)
 DYLD_INTERPOSE(pt_usleep, usleep)
 
 @implementation PlayLoader
 
 static void __attribute__((constructor)) initialize(void) {
+    PlaySandboxBootstrap();
     [MetalGPUTRaceCapture prepareEnvironmentBeforeMetalInit];
     [PlayCover launch];
     

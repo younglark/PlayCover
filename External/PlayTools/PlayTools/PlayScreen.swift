@@ -31,6 +31,17 @@ public class PlayScreen: NSObject {
             logicalWidth: PlaySettings.shared.panelWidth,
             logicalHeight: PlaySettings.shared.panelHeight
         )
+        if PlaySandboxContext.shared.isSandbox,
+           !PlaySettings.shared.hideTitleBar,
+           let sandboxName = PlaySandboxContext.shared.sandboxName,
+           !sandboxName.isEmpty,
+           let currentTitle = nsWindow.value(forKey: "title") as? String,
+           !currentTitle.isEmpty {
+            let suffix = " [\(sandboxName)]"
+            if !currentTitle.hasSuffix(suffix) {
+                nsWindow.setValue(currentTitle + suffix, forKey: "title")
+            }
+        }
     }
 
     var fullscreen: Bool {

@@ -1,5 +1,6 @@
 #import "MetalGPUTRaceCapture.h"
 #import "MetalPerfHook.h"
+#import "PlaySandbox.h"
 
 @import QuartzCore;
 
@@ -43,14 +44,7 @@ static BOOL pt_envIsOne(const char *name) {
 }
 
 static NSString *pt_realUserHome(void) {
-    struct passwd *pw = getpwuid(getuid());
-    if (pw && pw->pw_dir) {
-        NSString *path = [NSString stringWithUTF8String:pw->pw_dir];
-        if (path.length > 0) {
-            return path;
-        }
-    }
-    return NSHomeDirectory();
+    return PlaySandboxRealUserHome();
 }
 
 static NSString *pt_agentRootPath(void) {
@@ -58,7 +52,7 @@ static NSString *pt_agentRootPath(void) {
 }
 
 static NSString *pt_bundleIdentifierSafe(void) {
-    NSString *bid = [[NSBundle mainBundle] bundleIdentifier];
+    NSString *bid = PlaySandboxOriginalBundleID();
     return bid.length > 0 ? bid : @"unknown";
 }
 
@@ -68,8 +62,15 @@ static NSString *pt_flagFilePath(void) {
 }
 
 static NSString *pt_gputracesDirPath(void) {
-    NSString *dir = [pt_agentRootPath() stringByAppendingPathComponent:@"gputraces"];
-    return [dir stringByAppendingPathComponent:pt_bundleIdentifierSafe()];
+    NSString *dir = [[pt_agentRootPath() stringByAppendingPathComponent:@"gputraces"]
+                     stringByAppendingPathComponent:pt_bundleIdentifierSafe()];
+    if (PlaySandboxIsActive()) {
+        NSString *sb = PlaySandboxName();
+        if (sb.length > 0) {
+            dir = [dir stringByAppendingPathComponent:sb];
+        }
+    }
+    return dir;
 }
 
 static NSDictionary<NSString *, id> *pt_readFlagDictionary(void) {
@@ -237,13 +238,20 @@ static NSString *pt_stateName(PTGPUTRaceState state) {
         return;
     }
 
-    NSDictionary<NSString *, id> *flags = pt_readFlagDictionary();
+    // Sandboxed instances ignore shared bundle-level flag files by default so perf runs stay clean
+    // unless --gputrace is explicitly requested for that sandbox.
+    NSDictionary<NSString *, id> *flags = PlaySandboxIsActive() ? @{} : pt_readFlagDictionary();
+    BOOL forceDisableGPUTRace = pt_envIsOne("PLAYTOOLS_DISABLE_GPUTRACE");
     BOOL flagGPUTRace = [flags[@"gputraceEnabled"] boolValue];
     BOOL envGPUTRace = pt_envIsOne("MTL_CAPTURE_ENABLED") ||
                        pt_envIsOne("METAL_CAPTURE_ENABLED") ||
                        pt_envIsOne("PLAYTOOLS_ENABLE_GPUTRACE");
 
-    if (flagGPUTRace || envGPUTRace) {
+    if (forceDisableGPUTRace) {
+        unsetenv("MTL_CAPTURE_ENABLED");
+        unsetenv("METAL_CAPTURE_ENABLED");
+        atomic_store(&gGPUTRaceEnvRequested, false);
+    } else if (flagGPUTRace || envGPUTRace) {
         setenv("MTL_CAPTURE_ENABLED", "1", 1);
         setenv("METAL_CAPTURE_ENABLED", "1", 1);
         atomic_store(&gGPUTRaceEnvRequested, true);
@@ -460,8 +468,9 @@ static NSString *pt_stateName(PTGPUTRaceState state) {
     NSDateFormatter *df = [[NSDateFormatter alloc] init];
     df.locale = [NSLocale localeWithLocaleIdentifier:@"en_US_POSIX"];
     df.dateFormat = @"yyyyMMdd-HHmmss-SSS";
-    NSString *fileName = [NSString stringWithFormat:@"%@_%luf.gputrace",
+    NSString *fileName = [NSString stringWithFormat:@"%@_pid%d_%luf.gputrace",
                           [df stringFromDate:[NSDate date]],
+                          (int)getpid(),
                           (unsigned long)clampedFrames];
     NSURL *outputURL = [NSURL fileURLWithPath:[dirPath stringByAppendingPathComponent:fileName]];
     [fm removeItemAtURL:outputURL error:nil];

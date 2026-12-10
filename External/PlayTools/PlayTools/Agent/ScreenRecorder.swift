@@ -14,10 +14,7 @@ import UIKit
 
 enum AgentPaths {
     static var userHome: String {
-        if let pw = getpwuid(getuid()), let home = pw.pointee.pw_dir {
-            return String(cString: home)
-        }
-        return NSHomeDirectory()
+        PlaySandboxContext.shared.realUserHome
     }
 
     static var agentRoot: URL {
@@ -30,10 +27,7 @@ enum AgentPaths {
     }
 
     static var capturesDir: URL {
-        let bid = Bundle.main.bundleIdentifier ?? "unknown"
-        return agentRoot
-            .appendingPathComponent("captures", isDirectory: true)
-            .appendingPathComponent(bid, isDirectory: true)
+        PlaySandboxContext.shared.capturesDirURL
     }
 
     static func ensureDirectory(_ url: URL) {
@@ -204,10 +198,9 @@ final class ScreenRecorder: NSObject {
                     "bytes": result.bytes,
                     "width": capturedWidth,
                     "height": capturedHeight,
-                    "source": "metal",
-                    "bundleId": Bundle.main.bundleIdentifier ?? "",
-                    "pid": Int(ProcessInfo.processInfo.processIdentifier)
+                    "source": "metal"
                 ]
+                Self.attachIdentityFields(&payload)
                 if let luma = result.avgLuma {
                     payload["avgLuma"] = luma
                 }
@@ -255,10 +248,9 @@ final class ScreenRecorder: NSObject {
                     "bytes": data.count,
                     "width": pixelW,
                     "height": pixelH,
-                    "source": sourceLabel,
-                    "bundleId": Bundle.main.bundleIdentifier ?? "",
-                    "pid": Int(ProcessInfo.processInfo.processIdentifier)
+                    "source": sourceLabel
                 ]
+                Self.attachIdentityFields(&payload)
                 if let luma = capture.meta["avgLuma"] as? Double {
                     payload["avgLuma"] = luma
                 }
@@ -365,10 +357,9 @@ final class ScreenRecorder: NSObject {
                 "fps": clampedFPS,
                 "maxDuration": clampedMax,
                 "startedAt": self.startedAtISO,
-                "source": self.activeSource,
-                "bundleId": Bundle.main.bundleIdentifier ?? "",
-                "pid": Int(ProcessInfo.processInfo.processIdentifier)
+                "source": self.activeSource
             ]
+            Self.attachIdentityFields(&response)
         }
 
         return response
@@ -395,10 +386,9 @@ final class ScreenRecorder: NSObject {
                 "height": videoHeight,
                 "fps": targetFPS,
                 "source": activeSource,
-                "isOccluded": isOccluded,
-                "bundleId": Bundle.main.bundleIdentifier ?? "",
-                "pid": Int(ProcessInfo.processInfo.processIdentifier)
+                "isOccluded": isOccluded
             ]
+            Self.attachIdentityFields(&response)
             if let err = lastError {
                 response["lastError"] = err
             }
@@ -528,7 +518,7 @@ final class ScreenRecorder: NSObject {
             ]
         }
 
-        return [
+        var result: [String: Any] = [
             "ok": true,
             "recordingId": id,
             "path": outURL.path,
@@ -540,10 +530,10 @@ final class ScreenRecorder: NSObject {
             "height": h,
             "fps": fps,
             "hasAudio": false,
-            "source": src,
-            "bundleId": Bundle.main.bundleIdentifier ?? "",
-            "pid": Int(ProcessInfo.processInfo.processIdentifier)
+            "source": src
         ]
+        Self.attachIdentityFields(&result)
+        return result
     }
 
     // MARK: - Writer Helpers (recorderQueue)
@@ -682,11 +672,21 @@ final class ScreenRecorder: NSObject {
 
     // MARK: - Utilities
 
+    private static func attachIdentityFields(_ payload: inout [String: Any]) {
+        let ctx = PlaySandboxContext.shared
+        payload["bundleId"] = ctx.originalBundleId
+        payload["runtimeBundleId"] = ctx.runtimeBundleId
+        payload["pid"] = Int(ProcessInfo.processInfo.processIdentifier)
+        if ctx.isSandbox, let sandbox = ctx.sandboxName, !sandbox.isEmpty {
+            payload["sandbox"] = sandbox
+        }
+    }
+
     private static func makeTimestampName() -> String {
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "en_US_POSIX")
         formatter.dateFormat = "yyyyMMdd-HHmmss-SSS"
-        return formatter.string(from: Date())
+        return "\(formatter.string(from: Date()))_pid\(ProcessInfo.processInfo.processIdentifier)"
     }
 
     private static func isUIAlertPresented() -> Bool {

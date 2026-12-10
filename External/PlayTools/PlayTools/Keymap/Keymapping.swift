@@ -12,7 +12,7 @@ let keymap = Keymapping.shared
 class Keymapping {
     static let shared = Keymapping()
 
-    let bundleIdentifier = Bundle.main.infoDictionary?["CFBundleIdentifier"] as? String ?? ""
+    let bundleIdentifier = PlaySandboxContext.shared.originalBundleId
 
     private var keymapIdx: Int
     public var currentKeymap: KeymappingData {
@@ -60,9 +60,7 @@ class Keymapping {
     }
 
     init() {
-        baseKeymapURL = URL(fileURLWithPath: "/Users/\(NSUserName())/Library/Containers/io.playcover.PlayCover")
-            .appendingPathComponent("Keymapping")
-            .appendingPathComponent(bundleIdentifier)
+        baseKeymapURL = PlaySandboxContext.shared.keymappingDirURL
 
         configURL = baseKeymapURL.appendingPathComponent(".config").appendingPathExtension("plist")
 

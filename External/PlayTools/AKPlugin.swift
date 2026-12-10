@@ -576,10 +576,14 @@ class AKPlugin: NSObject, Plugin {
     private var floatingWindowSetting: Bool { Self.akAppSettingsData?.floatingWindow ?? false }
 
     fileprivate static var akAppSettingsData: AKAppSettingsData? = {
-        let bundleIdentifier = Bundle.main.bundleIdentifier ?? ""
-        let settingsURL = URL(fileURLWithPath: "/Users/\(NSUserName())/Library/Containers/io.playcover.PlayCover")
+        let info = Bundle.main.infoDictionary
+        let runtimeId = (info?["CFBundleIdentifier"] as? String) ?? (Bundle.main.bundleIdentifier ?? "")
+        let originalId = (info?["PlayCoverOriginalBundleID"] as? String) ?? runtimeId
+        let settingsDir = URL(fileURLWithPath: "/Users/\(NSUserName())/Library/Containers/io.playcover.PlayCover")
             .appendingPathComponent("App Settings")
-            .appendingPathComponent("\(bundleIdentifier).plist")
+        let runtimeURL = settingsDir.appendingPathComponent("\(runtimeId).plist")
+        let originalURL = settingsDir.appendingPathComponent("\(originalId).plist")
+        let settingsURL = FileManager.default.fileExists(atPath: runtimeURL.path) ? runtimeURL : originalURL
         guard let data = try? Data(contentsOf: settingsURL),
               let decoded = try? PropertyListDecoder().decode(AKAppSettingsData.self, from: data) else {
             return nil

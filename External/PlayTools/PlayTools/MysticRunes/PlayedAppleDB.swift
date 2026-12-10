@@ -9,47 +9,79 @@ import Foundation
 import Security
 import SQLite3
 
+enum PlayKeychainInsertResult {
+    case inserted(NSMutableDictionary)
+    case duplicate
+    case failed
+}
+
 class PlayKeychainDB: NSObject {
     public static let shared = PlayKeychainDB()
 
+    #if !os(iOS)
+    /// Optional override used by unit tests running on macOS without a full PlayTools container.
+    public static var customDBURLOverride: URL?
+    #endif
+
+    private static let emptyBlobSentinel: UInt8 = 0
     private var dbLock: DispatchSemaphore = .init(value: 1)
-    private var dbVersion: Int = 1
+    private var dbVersion: Int32 = 1
+
+    private static func logDebug(_ message: String) {
+        #if os(iOS)
+        PlayKeychain.debugLogger(message)
+        #endif
+    }
+
+    private func buildWhereClause(
+        for attributes: NSDictionary,
+        columns: [CFString]
+    ) -> (sql: String, values: [CFTypeRef])? {
+        var clauses: [String] = []
+        var values: [CFTypeRef] = []
+
+        for column in columns {
+            guard let attr = attributes[column] else { continue }
+            clauses.append("\(column) = ?")
+            values.append(attr as CFTypeRef)
+        }
+
+        guard !clauses.isEmpty else { return nil }
+        return (clauses.joined(separator: " AND "), values)
+    }
 
     func query(_ attributes: NSDictionary) -> [NSMutableDictionary]? {
         guard let tableName = attributes[kSecClass] as? String,
-              let primaryColumns = PlayedAppleDBConstants.primaries[tableName as CFString] else {
+              let primaryColumns = PlayedAppleDBConstants.primaries[tableName as CFString],
+              let whereClause = buildWhereClause(for: attributes, columns: primaryColumns) else {
             return nil
         }
 
-        let selectWhere = primaryColumns.compactMap({
-            guard let attr = attributes[$0] else { return nil } // use only requested ones
-            if CFGetTypeID(attr as CFTypeRef) == CFDataGetTypeID(),
-               let string = (attr as? Data).map({ String(data: $0, encoding: .utf8) }) {
-                return "\($0) LIKE '\(string!)'" // non null-termination in db
-            }
-            return "\($0) = '\(attr)'"
-        }).joined(separator: " AND ")
-        guard selectWhere.count > 0 else { return nil }
         let selectLimit = attributes[kSecMatchLimit] as? String == kSecMatchLimitOne as String ? 1 : Int.max
+        let selectQuery = "SELECT * FROM \(tableName) WHERE \(whereClause.sql) LIMIT \(selectLimit)"
 
-        let selectQuery = "SELECT * FROM \(tableName) WHERE \(selectWhere) LIMIT \(selectLimit)"
-        var stmt: OpaquePointer?
-
-        var dictArr: [NSMutableDictionary] = []
-        guard usingDB({ sqlite3DB in
+        return withDB { sqlite3DB -> [NSMutableDictionary]? in
+            var stmt: OpaquePointer?
             defer { sqlite3_finalize(stmt) }
-            guard sqlite3_prepare(sqlite3DB, selectQuery, -1, &stmt, nil) == SQLITE_OK,
+            guard sqlite3_prepare_v2(sqlite3DB, selectQuery, -1, &stmt, nil) == SQLITE_OK,
                   let stmt = stmt else {
-                PlayKeychain.debugLogger("Failed query \(selectQuery)")
-                PlayKeychain.debugLogger("Failed to query to db table: \(String(cString: sqlite3_errmsg(sqlite3DB)))")
-                return false
+                Self.logDebug("Failed query \(selectQuery)")
+                Self.logDebug("Failed to query to db table: \(String(cString: sqlite3_errmsg(sqlite3DB)))")
+                return nil
             }
 
+            for (index, value) in whereClause.values.enumerated()
+            where !encodeData(stmt: stmt, index: Int32(index + 1), value: value) {
+                Self.logDebug("Failed to bind query parameter at index \(index + 1)")
+                return nil
+            }
+
+            var dictArr: [NSMutableDictionary] = []
             while sqlite3_step(stmt) == SQLITE_ROW && dictArr.count < selectLimit {
                 let newDict: NSMutableDictionary = [:]
-                let columns = sqlite3_column_count(stmt)
                 newDict[kSecClass] = tableName
                 newDict[kSecAttrSynchronizable] = attributes[kSecAttrSynchronizable]
+                let columns = sqlite3_column_count(stmt)
                 for index in 0..<columns {
                     let name = String(cString: sqlite3_column_name(stmt, index))
                     if let value = decodeData(stmt: stmt, index: index) {
@@ -58,35 +90,36 @@ class PlayKeychainDB: NSObject {
                 }
                 dictArr.append(newDict)
             }
-
-            return true
-        }) else { return nil }
-
-        return dictArr
+            return dictArr
+        } ?? nil
     }
 
-    func insert(_ attributes: NSDictionary) -> NSMutableDictionary? {
+    func insertItem(_ attributes: NSDictionary) -> PlayKeychainInsertResult {
         guard let tableName = attributes[kSecClass] as? String,
               let primaryColumns = PlayedAppleDBConstants.primaries[tableName as CFString],
               let secondaryColumns = PlayedAppleDBConstants.attributes[tableName as CFString] else {
-            return nil
+            return .failed
         }
 
-        var columnsQuery = primaryColumns.map({ "\($0)" })
-        columnsQuery.append(contentsOf: secondaryColumns.compactMap({
+        var columnsQuery = primaryColumns.map { "\($0)" }
+        columnsQuery.append(contentsOf: secondaryColumns.compactMap {
             attributes[$0] != nil ? "\($0)" : nil
-        }))
-        columnsQuery.append(contentsOf: PlayedAppleDBConstants.values.compactMap({
+        })
+        columnsQuery.append(contentsOf: PlayedAppleDBConstants.values.compactMap {
             attributes[$0] != nil ? "\($0)" : nil
-        }))
+        })
 
-        let insertValues = columnsQuery.map({ attributes[$0] as CFTypeRef })
-
+        let insertValues: [CFTypeRef] = columnsQuery.map { column in
+            if let value = attributes[column] {
+                return value as CFTypeRef
+            }
+            // SQLite treats NULLs as distinct inside composite PRIMARY KEYs;
+            // default omitted primary columns to "" so duplicate inserts enforce uniqueness.
+            return "" as CFString
+        }
         let insertColumns = columnsQuery.joined(separator: ", ")
         let insertPlaceholders = Array(repeating: "?", count: insertValues.count).joined(separator: ", ")
-
         let insertQuery = "INSERT INTO \(tableName) (\(insertColumns)) VALUES (\(insertPlaceholders))"
-        var stmt: OpaquePointer?
 
         let newDict: NSMutableDictionary = [:]
         newDict[kSecClassKey] = tableName
@@ -94,163 +127,213 @@ class PlayKeychainDB: NSObject {
             newDict[column] = attributes[column]
         }
 
-        guard usingDB({ sqlite3DB in
+        return withDB { sqlite3DB -> PlayKeychainInsertResult in
+            var stmt: OpaquePointer?
             defer { sqlite3_finalize(stmt) }
-            guard sqlite3_prepare(sqlite3DB, insertQuery, -1, &stmt, nil) == SQLITE_OK,
+            guard sqlite3_prepare_v2(sqlite3DB, insertQuery, -1, &stmt, nil) == SQLITE_OK,
                   let stmt = stmt else {
                 let errorMessage = String(cString: sqlite3_errmsg(sqlite3DB))
-                PlayKeychain.debugLogger("Failed query \(insertQuery)")
-                PlayKeychain.debugLogger("Failed to make query: \(errorMessage)")
-                return false
+                Self.logDebug("Failed query \(insertQuery)")
+                Self.logDebug("Failed to make query: \(errorMessage)")
+                return .failed
             }
 
             for (index, value) in insertValues.enumerated()
             where !encodeData(stmt: stmt, index: Int32(index + 1), value: value) {
-                let erorrMessage = String(cString: sqlite3_errmsg(sqlite3DB))
-                PlayKeychain.debugLogger("Failed to insert into db: \(erorrMessage)")
-                return false
+                let errorMessage = String(cString: sqlite3_errmsg(sqlite3DB))
+                Self.logDebug("Failed to insert into db: \(errorMessage)")
+                return .failed
             }
 
-            return sqlite3_step(stmt) == SQLITE_DONE
-        }) else { return nil }
+            let stepResult = sqlite3_step(stmt)
+            if stepResult == SQLITE_DONE {
+                return .inserted(newDict)
+            }
+            let extCode = sqlite3_extended_errcode(sqlite3DB)
+            let primaryKeyConstraint = SQLITE_CONSTRAINT | (6 << 8)
+            let uniqueConstraint = SQLITE_CONSTRAINT | (8 << 8)
+            if extCode == primaryKeyConstraint ||
+                extCode == uniqueConstraint ||
+                stepResult == SQLITE_CONSTRAINT {
+                return .duplicate
+            }
+            let errorMessage = String(cString: sqlite3_errmsg(sqlite3DB))
+            Self.logDebug("Failed step on insert (\(stepResult)): \(errorMessage)")
+            return .failed
+        } ?? .failed
+    }
 
-        return newDict
+    func insert(_ attributes: NSDictionary) -> NSMutableDictionary? {
+        switch insertItem(attributes) {
+        case .inserted(let dict):
+            return dict
+        case .duplicate, .failed:
+            return nil
+        }
     }
 
     func update(_ attributes: NSDictionary) -> Bool {
         guard let tableName = attributes[kSecClass] as? String,
               let primaryColumns = PlayedAppleDBConstants.primaries[tableName as CFString],
-              let secondaryColumns = PlayedAppleDBConstants.attributes[tableName as CFString] else {
+              let secondaryColumns = PlayedAppleDBConstants.attributes[tableName as CFString],
+              let whereClause = buildWhereClause(for: attributes, columns: primaryColumns) else {
             return false
         }
 
-        var columnsQuery = primaryColumns.map({ "\($0)" })
-        columnsQuery.append(contentsOf: secondaryColumns.compactMap({
+        var columnsQuery = primaryColumns.map { "\($0)" }
+        columnsQuery.append(contentsOf: secondaryColumns.compactMap {
             attributes[$0] != nil ? "\($0)" : nil
-        }))
-        columnsQuery.append(contentsOf: PlayedAppleDBConstants.values.compactMap({
+        })
+        columnsQuery.append(contentsOf: PlayedAppleDBConstants.values.compactMap {
             attributes[$0] != nil ? "\($0)" : nil
-        }))
+        })
 
-        let updateValues = columnsQuery.map({ attributes[$0] as CFTypeRef })
-
-        let updateColumns = columnsQuery.map({ return "\($0) = ?" }).joined(separator: ", ")
-        let updateWhere = primaryColumns.compactMap({
-            guard let attr = attributes[$0] else { return nil }
-            if CFGetTypeID(attr as CFTypeRef) == CFDataGetTypeID(),
-               let string = (attr as? Data).map({ return String(data: $0, encoding: .utf8) }) {
-                return "\($0) LIKE '\(string!)'" // \0 does not exists in db due to casting
+        let updateValues: [CFTypeRef] = columnsQuery.map { column in
+            if let value = attributes[column] {
+                return value as CFTypeRef
             }
-            return "\($0) = '\(attr)'"
-        }).joined(separator: " AND ")
+            // Match insertItem(): keep omitted primary columns as "" so SQLite preserves uniqueness.
+            return "" as CFString
+        }
+        let updateColumns = columnsQuery.map { "\($0) = ?" }.joined(separator: ", ")
+        let updateQuery = "UPDATE \(tableName) SET \(updateColumns) WHERE \(whereClause.sql)"
+        let allValues = updateValues + whereClause.values
 
-        let updateQuery = "UPDATE \(tableName) SET \(updateColumns) WHERE \(updateWhere)"
-        var stmt: OpaquePointer?
-
-        guard usingDB({ sqlite3DB in
+        return withDB { sqlite3DB -> Bool in
+            var stmt: OpaquePointer?
             defer { sqlite3_finalize(stmt) }
-            guard sqlite3_prepare(sqlite3DB, updateQuery, -1, &stmt, nil) == SQLITE_OK,
+            guard sqlite3_prepare_v2(sqlite3DB, updateQuery, -1, &stmt, nil) == SQLITE_OK,
                   let stmt = stmt else {
                 let errorMessage = String(cString: sqlite3_errmsg(sqlite3DB))
-                PlayKeychain.debugLogger("Failed query \(updateQuery)")
-                PlayKeychain.debugLogger("Failed to make query: \(errorMessage)")
+                Self.logDebug("Failed query \(updateQuery)")
+                Self.logDebug("Failed to make query: \(errorMessage)")
                 return false
             }
 
-            for (index, value) in updateValues.enumerated()
+            for (index, value) in allValues.enumerated()
             where !encodeData(stmt: stmt, index: Int32(index + 1), value: value) {
                 let errorMessage = String(cString: sqlite3_errmsg(sqlite3DB))
-                PlayKeychain.debugLogger("Failed to update into db: \(errorMessage)")
+                Self.logDebug("Failed to update into db: \(errorMessage)")
                 return false
             }
 
             return sqlite3_step(stmt) == SQLITE_DONE
-        }) else { return false }
-
-        return true
+        } ?? false
     }
 
     func delete(_ attributes: NSDictionary) -> Bool {
         guard let tableName = attributes[kSecClass] as? String,
-              let primaryColumns = PlayedAppleDBConstants.primaries[tableName as CFString] else {
+              let primaryColumns = PlayedAppleDBConstants.primaries[tableName as CFString],
+              let whereClause = buildWhereClause(for: attributes, columns: primaryColumns) else {
             return false
         }
 
-        let deleteWhere = primaryColumns.compactMap({
-            guard let attr = attributes[$0] else { return nil } // use only requested ones
-            if CFGetTypeID(attr as CFTypeRef) == CFDataGetTypeID(),
-               let string = (attr as? Data).map({ return String(data: $0, encoding: .utf8) }) {
-                return "\($0) LIKE '\(string!)'" // non null-termination in db
-            }
-            return "\($0) = '\(attr)'"
-        }).joined(separator: " AND ")
+        let deleteQuery = "DELETE FROM \(tableName) WHERE \(whereClause.sql)"
 
-        let deleteQuery = "DELETE FROM \(tableName) where \(deleteWhere)"
-        var stmt: OpaquePointer?
-
-        guard usingDB({ sqlite3DB in
+        return withDB { sqlite3DB -> Bool in
+            var stmt: OpaquePointer?
             defer { sqlite3_finalize(stmt) }
-            guard sqlite3_prepare(sqlite3DB, deleteQuery, -1, &stmt, nil) == SQLITE_OK,
+            guard sqlite3_prepare_v2(sqlite3DB, deleteQuery, -1, &stmt, nil) == SQLITE_OK,
                   let stmt = stmt else {
                 let errorMessage = String(cString: sqlite3_errmsg(sqlite3DB))
-                PlayKeychain.debugLogger("Failed query \(deleteQuery)")
-                PlayKeychain.debugLogger("Failed to delte items from db table: \(errorMessage)")
+                Self.logDebug("Failed query \(deleteQuery)")
+                Self.logDebug("Failed to delete items from db table: \(errorMessage)")
                 return false
             }
 
-            return sqlite3_step(stmt) == SQLITE_OK
-        }) else { return false }
+            for (index, value) in whereClause.values.enumerated()
+            where !encodeData(stmt: stmt, index: Int32(index + 1), value: value) {
+                let errorMessage = String(cString: sqlite3_errmsg(sqlite3DB))
+                Self.logDebug("Failed to bind delete parameter: \(errorMessage)")
+                return false
+            }
 
-        return true
+            return sqlite3_step(stmt) == SQLITE_DONE
+        } ?? false
+    }
+
+    private func currentSchemaVersion(_ sqlite3DB: OpaquePointer) -> Int32 {
+        var stmt: OpaquePointer?
+        defer { sqlite3_finalize(stmt) }
+        guard sqlite3_prepare_v2(sqlite3DB, "PRAGMA user_version", -1, &stmt, nil) == SQLITE_OK,
+              let stmt = stmt,
+              sqlite3_step(stmt) == SQLITE_ROW else {
+            return 0
+        }
+        return sqlite3_column_int(stmt, 0)
     }
 
     private func structDB(_ sqlite3DB: OpaquePointer) -> Bool {
+        if currentSchemaVersion(sqlite3DB) >= dbVersion {
+            return true
+        }
+
         for (key, value) in PlayedAppleDBConstants.primaries {
             var columns: [CFString] = value
             columns.append(contentsOf: PlayedAppleDBConstants.attributes[key]!)
             columns.append(contentsOf: PlayedAppleDBConstants.values)
-            let columnsSetting = columns.map({ return "\($0) TEXT" }).joined(separator: ", ")
-            let primaryKeysSetting = "PRIMARY KEY (\(value.map({ return "\($0)" }).joined(separator: ", ")))"
+            let columnsSetting = columns.map { "\($0) TEXT" }.joined(separator: ", ")
+            let primaryKeysSetting = "PRIMARY KEY (\(value.map { "\($0)" }.joined(separator: ", ")))"
             let createTableQuery = "CREATE TABLE IF NOT EXISTS \(key) (\(columnsSetting), \(primaryKeysSetting));"
             guard sqlite3_exec(sqlite3DB, createTableQuery, nil, nil, nil) == SQLITE_OK else {
                 let errorMessage = String(cString: sqlite3_errmsg(sqlite3DB))
-                PlayKeychain.debugLogger("Failed query \(createTableQuery)")
-                PlayKeychain.debugLogger("Failed to create db table: \(errorMessage)")
+                Self.logDebug("Failed query \(createTableQuery)")
+                Self.logDebug("Failed to create db table: \(errorMessage)")
                 return false
             }
         }
 
         sqlite3_exec(sqlite3DB, "PRAGMA user_version = \(dbVersion)", nil, nil, nil)
-
         return true
     }
 
-    private func usingDB(_ callback: (OpaquePointer) -> Bool) -> Bool {
+    private func withDB<T>(_ callback: (OpaquePointer) -> T) -> T? {
         dbLock.wait()
         defer { dbLock.signal() }
 
-        guard let sqlite3DB = connectToDB() else { return false }
+        guard let sqlite3DB = connectToDB() else { return nil }
         let result = callback(sqlite3DB)
-        guard disconnectFromDB(sqlite3DB) else { return false }
+        _ = disconnectFromDB(sqlite3DB)
         return result
+    }
+
+    private func resolvedDBURL() -> URL {
+        #if !os(iOS)
+        if let override = Self.customDBURLOverride {
+            return override
+        }
+        #endif
+        #if os(iOS)
+        return PlaySandboxContext.shared.keychainDBURL
+        #else
+        let bundleID = Bundle.main.infoDictionary?["CFBundleIdentifier"] as? String ?? "Shared"
+        return URL(fileURLWithPath: "/Users/\(NSUserName())/Library/Containers/io.playcover.PlayCover")
+            .appendingPathComponent("PlayChain")
+            .appendingPathComponent("\(bundleID).db")
+        #endif
     }
 
     private func connectToDB() -> OpaquePointer? {
         var sqlite3DB: OpaquePointer?
-        let bundleID = Bundle.main.infoDictionary?["CFBundleIdentifier"] as? String ?? "Shared"
-        let keychainDB = URL(fileURLWithPath: "/Users/\(NSUserName())/Library/Containers/io.playcover.PlayCover")
-            .appendingPathComponent("PlayChain")
-            .appendingPathComponent("\(bundleID).db")
+        let keychainDB = resolvedDBURL()
 
-        let alreadyCreated = FileManager.default.fileExists(atPath: keychainDB.path)
+        try? FileManager.default.createDirectory(
+            at: keychainDB.deletingLastPathComponent(),
+            withIntermediateDirectories: true
+        )
 
         guard sqlite3_open(keychainDB.path, &sqlite3DB) == SQLITE_OK,
               let sqlite3DB = sqlite3DB else {
-            PlayKeychain.debugLogger("Failed to connect to DB")
+            Self.logDebug("Failed to connect to DB")
+            if let sqlite3DB {
+                _ = disconnectFromDB(sqlite3DB)
+            }
             return nil
         }
 
-        if !alreadyCreated || !structDB(sqlite3DB) {
+        sqlite3_busy_timeout(sqlite3DB, 2000)
+
+        guard structDB(sqlite3DB) else {
             _ = disconnectFromDB(sqlite3DB)
             return nil
         }
@@ -260,7 +343,7 @@ class PlayKeychainDB: NSObject {
 
     private func disconnectFromDB(_ sqlite3DB: OpaquePointer?) -> Bool {
         guard sqlite3_close(sqlite3DB) == SQLITE_OK else {
-            PlayKeychain.debugLogger("Failed to disconnect from DB")
+            Self.logDebug("Failed to disconnect from DB")
             return false
         }
 
@@ -276,13 +359,28 @@ class PlayKeychainDB: NSObject {
             result = sqlite3_bind_text(stmt, index, string, -1, sqliteTransient)
         case CFDataGetTypeID():
             let data = value as! CFData // swiftlint:disable:this force_cast
-            let ptr = CFDataGetBytePtr(data)
             let size = CFDataGetLength(data)
-            result = sqlite3_bind_blob(stmt, index, ptr, Int32(size), sqliteTransient)
+            if size == 0 {
+                result = withUnsafePointer(to: Self.emptyBlobSentinel) { ptr in
+                    sqlite3_bind_blob(stmt, index, ptr, 0, sqliteTransient)
+                }
+            } else {
+                let ptr = CFDataGetBytePtr(data)
+                result = sqlite3_bind_blob(stmt, index, ptr, Int32(size), sqliteTransient)
+            }
+        case CFBooleanGetTypeID():
+            let boolVal = CFBooleanGetValue((value as! CFBoolean)) ? "1" : "0" // swiftlint:disable:this force_cast
+            result = sqlite3_bind_text(stmt, index, boolVal, -1, sqliteTransient)
+        case CFNumberGetTypeID():
+            let number = value as! NSNumber // swiftlint:disable:this force_cast
+            result = sqlite3_bind_text(stmt, index, number.stringValue, -1, sqliteTransient)
+        case CFDateGetTypeID():
+            let date = value as! Date // swiftlint:disable:this force_cast
+            result = sqlite3_bind_text(stmt, index, String(date.timeIntervalSince1970), -1, sqliteTransient)
         case CFNullGetTypeID():
             result = sqlite3_bind_null(stmt, index)
         default:
-            PlayKeychain.debugLogger("Cannot encode this data type: \(CFGetTypeID(value))")
+            Self.logDebug("Cannot encode this data type: \(CFGetTypeID(value))")
             result = sqlite3_bind_null(stmt, index)
         }
 
@@ -293,15 +391,18 @@ class PlayKeychainDB: NSObject {
         switch sqlite3_column_type(stmt, index) {
         case SQLITE_TEXT:
             guard let ptr = sqlite3_column_text(stmt, index) else { return nil }
-            return CFStringCreateWithCString(nil, ptr, kCFStringEncodingASCII)
+            return CFStringCreateWithCString(nil, ptr, CFStringBuiltInEncodings.UTF8.rawValue)
         case SQLITE_BLOB:
-            guard let ptr = sqlite3_column_blob(stmt, index) else { return nil }
             let size = sqlite3_column_bytes(stmt, index)
+            if size == 0 {
+                return CFDataCreate(nil, nil, 0)
+            }
+            guard let ptr = sqlite3_column_blob(stmt, index) else { return nil }
             return CFDataCreate(nil, ptr, CFIndex(size))
         case SQLITE_NULL:
             return nil
         default:
-            PlayKeychain.debugLogger("Cannot decode this data \(sqlite3_column_type(stmt, index))")
+            Self.logDebug("Cannot decode this data \(sqlite3_column_type(stmt, index))")
             return nil
         }
     }

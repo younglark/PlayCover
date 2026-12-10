@@ -15,10 +15,10 @@ CLI location: `playcover-ctl` (installed to `~/bin/playcover-ctl`, symlinked int
 
 ```bash
 # List running PlayCover apps with active PlayTools Agent sessions
-playcover-ctl list [--bundle-id <id>] [--pid <pid>]
+playcover-ctl list [--bundle-id <id>] [--sandbox <name>|default] [--pid <pid>]
 ```
 
-- When multiple PlayCover apps are running, pass `--bundle-id <id>` or `--pid <pid>` to disambiguate.
+- When multiple PlayCover apps or sandbox instances are running, pass `--bundle-id <id>`, `--sandbox <name>|default`, or `--pid <pid>` to disambiguate (`--sandbox default` matches the unsandboxed primary instance).
 - Session registrations live in `~/Library/Containers/io.playcover.PlayCover/Agent/sessions/<pid>.json` and stale dead PIDs are pruned automatically.
 
 ---
@@ -27,15 +27,15 @@ playcover-ctl list [--bundle-id <id>] [--pid <pid>]
 
 ```bash
 # Single PNG screenshot (auto prefers zero-copy Metal hook, falls back to UIKit)
-playcover-ctl screenshot [--bundle-id <id>] [--pid <pid>] [-o /tmp/frame.png] [--source auto|metal|uikit]
+playcover-ctl screenshot [--bundle-id <id>] [--sandbox <name>|default] [--pid <pid>] [-o /tmp/frame.png] [--source auto|metal|uikit]
 
 # Fixed-duration H.264 MP4 recording (1..60 fps)
-playcover-ctl record --duration 3 [--fps 30] [--bundle-id <id>] [-o /tmp/clip.mp4]
+playcover-ctl record --duration 3 [--fps 30] [--bundle-id <id>] [--sandbox <name>|default] [-o /tmp/clip.mp4]
 
 # Async start / status / stop recording
-playcover-ctl record start [--fps 30] [--max-duration 300] [-o /tmp/clip.mp4]
-playcover-ctl record status
-playcover-ctl record stop [-o /tmp/clip.mp4]
+playcover-ctl record start [--fps 30] [--max-duration 300] [--bundle-id <id>] [--sandbox <name>|default] [-o /tmp/clip.mp4]
+playcover-ctl record status [--bundle-id <id>] [--sandbox <name>|default]
+playcover-ctl record stop [--bundle-id <id>] [--sandbox <name>|default] [-o /tmp/clip.mp4]
 ```
 
 Notes:
@@ -48,19 +48,19 @@ Notes:
 
 ```bash
 # Combined Metal render/GPU/FPS + vmmap footprint snapshot (optionally reset and sample N seconds)
-playcover-ctl perf [snapshot] [--bundle-id <id>] [--pid <pid>] [--window <sec>] [--reset]
+playcover-ctl perf [snapshot] [--bundle-id <id>] [--sandbox <name>|default] [--pid <pid>] [--window <sec>] [--reset]
 
 # Reset the 300-frame rolling window & hitch counters before a benchmark run
-playcover-ctl perf reset [--bundle-id <id>] [--pid <pid>]
+playcover-ctl perf reset [--bundle-id <id>] [--sandbox <name>|default] [--pid <pid>]
 
 # Memory breakdown from vmmap -summary (plus optional leaks --nostacks --groupByType)
-playcover-ctl perf mem [--bundle-id <id>] [--pid <pid>] [--leaks] [--top 15]
+playcover-ctl perf mem [--bundle-id <id>] [--sandbox <name>|default] [--pid <pid>] [--leaks] [--top 15]
 
 # CPU call-stack sampling via /usr/bin/sample (surfaces non-idle active hotspots)
-playcover-ctl perf cpu [--bundle-id <id>] [--pid <pid>] [--duration 3] [--top 15]
+playcover-ctl perf cpu [--bundle-id <id>] [--sandbox <name>|default] [--pid <pid>] [--duration 3] [--top 15]
 
 # Runtime uncached shader compilation counts from Metal HUD system log
-playcover-ctl perf shaders [--bundle-id <id>] [--pid <pid>] [--last 2m]
+playcover-ctl perf shaders [--bundle-id <id>] [--sandbox <name>|default] [--pid <pid>] [--last 2m]
 ```
 
 What `perf snapshot` reports:
@@ -78,17 +78,17 @@ Because Apple's Metal Capture Layer (`MTL_CAPTURE_ENABLED=1`) must be enabled **
 
 ```bash
 # Check whether capture layer is active in the running process
-playcover-ctl gputrace status [--bundle-id <id>]
+playcover-ctl gputrace status [--bundle-id <id>] [--sandbox <name>|default] [--pid <pid>]
 
 # Relaunch app with MTL_CAPTURE_ENABLED=1 (add --hud-log for Metal HUD shader compile logging)
-playcover-ctl gputrace launch --bundle-id <id> [--relaunch] [--hud-log] [--timeout 15]
+playcover-ctl gputrace launch --bundle-id <id> [--sandbox <name>|default] [--relaunch] [--hud-log] [--timeout 15]
 
-# Or persist flag in ~/Library/Containers/io.playcover.PlayCover/Agent/flags/<bundleId>.json for normal launches
+# Or persist flag in ~/Library/Containers/io.playcover.PlayCover/Agent/flags/<bundleId>.json for normal (non-sandboxed) launches
 playcover-ctl gputrace enable --bundle-id <id> [--hud-log]
 playcover-ctl gputrace disable --bundle-id <id>
 
 # Capture 1..5 clean frame(s) on exact primary present boundaries
-playcover-ctl gputrace [capture] [--bundle-id <id>] [--frames 1] [--timeout 10] [-o /tmp/frame.gputrace] [--open]
+playcover-ctl gputrace [capture] [--bundle-id <id>] [--sandbox <name>|default] [--pid <pid>] [--frames 1] [--timeout 10] [-o /tmp/frame.gputrace] [--open]
 
 # Offline inspect an existing .gputrace bundle (metadata, file counts, topFiles, shader/pass labelHints)
 playcover-ctl gputrace inspect /tmp/frame.gputrace [--top 25]
@@ -104,7 +104,7 @@ Disable or omit the capture flag during normal play or FPS microbenchmarking so 
 
 ```bash
 # Record and immediately summarize a trace (profiles: gpu, cpu, memory, full)
-playcover-ctl trace [record] --profile gpu [--duration 5] [--bundle-id <id>] [-o /tmp/gpu.trace] [--top 15] [--open]
+playcover-ctl trace [record] --profile gpu [--duration 5] [--bundle-id <id>] [--sandbox <name>|default] [--pid <pid>] [-o /tmp/gpu.trace] [--top 15] [--open]
 playcover-ctl trace record --profile cpu --duration 5
 playcover-ctl trace record --profile memory --duration 5
 playcover-ctl trace record --profile full --duration 5
@@ -118,6 +118,34 @@ Profile mapping:
 - `cpu`: `Time Profiler` + `Hitches` + `Hangs` (outputs `topLeafFunctions`, non-idle `topActiveLeafFunctions`, `topInclusiveFunctions`, `topThreads`, and `hangsTriage`)
 - `memory`: `Virtual Memory Trace` + `Activity Monitor` (no root/SIP prompt on attach; summarizes VM faults and live RSS/CPU)
 - `full`: `Time Profiler` + `GPU` + `Metal Application` + `Hitches` + `Hangs` + `os_signpost`
+
+---
+
+## 6. Multi-Instance Isolated Sandboxes (`sandbox`)
+
+Run multiple concurrent, OS-sandbox-isolated instances of the same game (APFS CoW clones with distinct `CFBundleIdentifier` `<bundleId>.pcprofile.<name>`, separate macOS containers/UserDefaults/caches/WebKit/Metal shader caches, separate `PlayChain.db`, and distinct IDFV):
+
+```bash
+# Launch (create or auto-sync APFS clone if base .app updated) an isolated sandbox instance
+playcover-ctl sandbox launch --bundle-id <id> --sandbox <name> [--app <path>] [--relaunch] [--spoof-bundle-id|--no-spoof-bundle-id] [--gputrace|--no-gputrace] [--hud-log] [--timeout 15]
+
+# List / inspect sandboxes and live status
+playcover-ctl sandbox list [--bundle-id <id>]
+playcover-ctl sandbox status --bundle-id <id> --sandbox <name>
+
+# Stop, reset saves/PlayChain, or permanently delete a sandbox
+playcover-ctl sandbox stop --bundle-id <id> --sandbox <name>
+playcover-ctl sandbox reset --bundle-id <id> --sandbox <name> [--new-device-id] [--force]
+playcover-ctl sandbox delete --bundle-id <id> --sandbox <name> [--force]
+
+# Target any runtime command at a specific sandbox instance
+playcover-ctl screenshot --bundle-id <id> --sandbox <name> -o /tmp/frame.png
+playcover-ctl perf snapshot --bundle-id <id> --sandbox <name>
+```
+
+Notes:
+- `--spoof-bundle-id` is off by default; enable it only when the game or third-party SDK enforces the original bundle ID (Apple system frameworks continue seeing the real clone bundle ID to prevent container crossover).
+- Sandbox names are lowercased (`^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`, `default` reserved). Each running sandbox holds `<sandboxRoot>/.sandbox.lock` via `flock(2)`.
 
 ---
 

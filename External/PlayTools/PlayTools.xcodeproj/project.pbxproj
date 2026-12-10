@@ -7,6 +7,9 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		A1B2C3D4E5F60718293A4C06 /* PlaySandboxContext.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F60718293A4C05 /* PlaySandboxContext.swift */; };
+		A1B2C3D4E5F60718293A4C04 /* PlaySandbox.m in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F60718293A4C03 /* PlaySandbox.m */; };
+		A1B2C3D4E5F60718293A4C02 /* PlaySandbox.h in Headers */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F60718293A4C01 /* PlaySandbox.h */; settings = {ATTRIBUTES = (Public, ); }; };
 		A1B2C3D4E5F60718293A4B94 /* MetalGPUTRaceCapture.m in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F60718293A4B93 /* MetalGPUTRaceCapture.m */; };
 		A1B2C3D4E5F60718293A4B92 /* MetalGPUTRaceCapture.h in Headers */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F60718293A4B91 /* MetalGPUTRaceCapture.h */; settings = {ATTRIBUTES = (Public, ); }; };
 		A1B2C3D4E5F60718293A4B84 /* MetalPerfHook.m in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F60718293A4B83 /* MetalPerfHook.m */; };
@@ -115,6 +118,9 @@
 /* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
+		A1B2C3D4E5F60718293A4C05 /* PlaySandboxContext.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlaySandboxContext.swift; sourceTree = "<group>"; };
+		A1B2C3D4E5F60718293A4C03 /* PlaySandbox.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = PlaySandbox.m; sourceTree = "<group>"; };
+		A1B2C3D4E5F60718293A4C01 /* PlaySandbox.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = PlaySandbox.h; sourceTree = "<group>"; };
 		A1B2C3D4E5F60718293A4B93 /* MetalGPUTRaceCapture.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = MetalGPUTRaceCapture.m; sourceTree = "<group>"; };
 		A1B2C3D4E5F60718293A4B91 /* MetalGPUTRaceCapture.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = MetalGPUTRaceCapture.h; sourceTree = "<group>"; };
 		A1B2C3D4E5F60718293A4B83 /* MetalPerfHook.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = MetalPerfHook.m; sourceTree = "<group>"; };
@@ -474,10 +480,21 @@
 			path = Agent;
 			sourceTree = "<group>";
 		};
+		A1B2C3D4E5F60718293A4C07 /* Sandbox */ = {
+			isa = PBXGroup;
+			children = (
+				A1B2C3D4E5F60718293A4C01 /* PlaySandbox.h */,
+				A1B2C3D4E5F60718293A4C03 /* PlaySandbox.m */,
+				A1B2C3D4E5F60718293A4C05 /* PlaySandboxContext.swift */,
+			);
+			path = Sandbox;
+			sourceTree = "<group>";
+		};
 		AA7196DA287A447700623C15 /* PlayTools */ = {
 			isa = PBXGroup;
 			children = (
 				A1B2C3D4E5F60718293A4B03 /* Agent */,
+				A1B2C3D4E5F60718293A4C07 /* Sandbox */,
 				ABCECEE729750BB100746595 /* MysticRunes */,
 				B127172328817AC70025112B /* DiscordActivity */,
 				AA719721287A480C00623C15 /* Controls */,
@@ -618,6 +635,7 @@
 				A1B2C3D4E5F60718293A4B32 /* MetalCaptureHook.h in Headers */,
 				A1B2C3D4E5F60718293A4B82 /* MetalPerfHook.h in Headers */,
 				A1B2C3D4E5F60718293A4B92 /* MetalGPUTRaceCapture.h in Headers */,
+				A1B2C3D4E5F60718293A4C02 /* PlaySandbox.h in Headers */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -820,6 +838,8 @@
 				A1B2C3D4E5F60718293A4B42 /* MetalCaptureHook.m in Sources */,
 				A1B2C3D4E5F60718293A4B84 /* MetalPerfHook.m in Sources */,
 				A1B2C3D4E5F60718293A4B94 /* MetalGPUTRaceCapture.m in Sources */,
+				A1B2C3D4E5F60718293A4C04 /* PlaySandbox.m in Sources */,
+				A1B2C3D4E5F60718293A4C06 /* PlaySandboxContext.swift in Sources */,
 				A1B2C3D4E5F60718293A4B62 /* ScreenRecorder.swift in Sources */,
 				A1B2C3D4E5F60718293A4B72 /* AgentServer.swift in Sources */,
 				9562D1532AB484FD002C329D /* EventAdapter.swift in Sources */,

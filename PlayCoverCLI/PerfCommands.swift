@@ -3,6 +3,7 @@ import Foundation
 
 struct PerfCLIOptions {
     var bundleId: String?
+    var sandbox: String?
     var pid: Int32?
     var window: Double?
     var reset = false
@@ -602,7 +603,7 @@ private enum SampleParser {
 
 enum PerfCommands {
     static func runSnapshot(_ opts: PerfCLIOptions) {
-        let target = SessionDiscovery.resolveTarget(bundleId: opts.bundleId, pid: opts.pid)
+        let target = SessionDiscovery.resolveTarget(bundleId: opts.bundleId, sandbox: opts.sandbox, pid: opts.pid)
 
         if opts.reset || (opts.window ?? 0) > 0 {
             switch HTTPClient.request(method: "POST", port: target.record.port, path: "/v1/metrics/reset", body: [:], timeout: 5.0) {
@@ -631,12 +632,16 @@ enum PerfCommands {
         }
 
         var payload = metricsResp.json
-        payload["target"] = [
+        var targetDict: [String: Any] = [
             "pid": Int(target.record.pid),
             "bundleId": target.record.bundleId,
             "appName": target.record.appName,
             "port": target.record.port
         ]
+        if let sandbox = target.record.sandbox {
+            targetDict["sandbox"] = sandbox
+        }
+        payload["target"] = targetDict
 
         let vmOut = ProcessRunner.run(
             executable: "/usr/bin/vmmap",
@@ -674,7 +679,7 @@ enum PerfCommands {
     }
 
     static func runReset(_ opts: PerfCLIOptions) {
-        let target = SessionDiscovery.resolveTarget(bundleId: opts.bundleId, pid: opts.pid)
+        let target = SessionDiscovery.resolveTarget(bundleId: opts.bundleId, sandbox: opts.sandbox, pid: opts.pid)
         switch HTTPClient.request(
             method: "POST",
             port: target.record.port,
@@ -693,7 +698,7 @@ enum PerfCommands {
     }
 
     static func runMem(_ opts: PerfCLIOptions) {
-        let targetInfo = resolvePID(bundleId: opts.bundleId, pid: opts.pid)
+        let targetInfo = resolvePID(bundleId: opts.bundleId, sandbox: opts.sandbox, pid: opts.pid)
 
         let vmOut = ProcessRunner.run(
             executable: "/usr/bin/vmmap",
@@ -716,6 +721,9 @@ enum PerfCommands {
             "pid": Int(targetInfo.pid),
             "bundleId": targetInfo.bundleId ?? ""
         ]
+        if let sandbox = targetInfo.sandbox, !sandbox.isEmpty {
+            payload["sandbox"] = sandbox
+        }
         for (k, v) in VMMapParser.parse(summaryText: vmOut.stdout, topLimit: opts.top) {
             payload[k] = v
         }
@@ -743,7 +751,7 @@ enum PerfCommands {
     }
 
     static func runCPU(_ opts: PerfCLIOptions) {
-        let targetInfo = resolvePID(bundleId: opts.bundleId, pid: opts.pid)
+        let targetInfo = resolvePID(bundleId: opts.bundleId, sandbox: opts.sandbox, pid: opts.pid)
         let dur = min(30, max(1, opts.duration))
 
         let sampleOut = ProcessRunner.run(
@@ -768,6 +776,9 @@ enum PerfCommands {
             "bundleId": targetInfo.bundleId ?? "",
             "durationSeconds": dur
         ]
+        if let sandbox = targetInfo.sandbox, !sandbox.isEmpty {
+            payload["sandbox"] = sandbox
+        }
         for (k, v) in SampleParser.parse(sampleText: sampleOut.stdout, topLimit: opts.top) {
             payload[k] = v
         }
@@ -782,18 +793,35 @@ enum PerfCommands {
             )
         }
 
+        let canonicalSandbox = SessionDiscovery.normalizedSandboxFilter(opts.sandbox)
         var targetPID: Int32? = opts.pid
         var targetBundleId: String? = opts.bundleId
+        var targetSandbox: String? = canonicalSandbox
         if targetPID == nil {
             let live = SessionDiscovery.discoverLiveSessions(includeWindow: false)
-            if let bundleId = opts.bundleId, !bundleId.isEmpty {
-                if let match = live.first(where: { $0.record.bundleId == bundleId }) {
-                    targetPID = match.record.pid
-                    targetBundleId = match.record.bundleId
-                }
-            } else if live.count == 1 {
-                targetPID = live[0].record.pid
-                targetBundleId = live[0].record.bundleId
+            let filtered = SessionFilter.filter(
+                records: live,
+                bundleId: opts.bundleId,
+                sandbox: canonicalSandbox,
+                pid: nil
+            )
+            if filtered.count > 1 {
+                CLIOutput.fail(
+                    code: "ambiguous_target",
+                    message: "Multiple PlayCover app instances matched. Specify --bundle-id, --sandbox <name>|default, or --pid.",
+                    extra: ["candidates": filtered.map { $0.toDictionary() }]
+                )
+            }
+            if let match = filtered.first {
+                targetPID = match.record.pid
+                targetBundleId = match.record.bundleId
+                targetSandbox = match.record.sandbox
+            } else if canonicalSandbox != nil {
+                CLIOutput.fail(
+                    code: "agent_unreachable",
+                    message: "No running Agent session matched sandbox '\(canonicalSandbox ?? "")'.",
+                    extra: ["available": live.map { $0.toDictionary() }]
+                )
             }
         }
 
@@ -858,20 +886,23 @@ enum PerfCommands {
         if let targetPID {
             result["pid"] = Int(targetPID)
         }
+        if let targetSandbox {
+            result["sandbox"] = targetSandbox
+        }
         CLIOutput.printJSON(result)
     }
 
-    private static func resolvePID(bundleId: String?, pid: Int32?) -> (pid: Int32, bundleId: String?) {
-        if let pid, bundleId == nil {
+    private static func resolvePID(bundleId: String?, sandbox: String?, pid: Int32?) -> (pid: Int32, bundleId: String?, sandbox: String?) {
+        if let pid, bundleId == nil, sandbox == nil {
             if kill(pid, 0) == 0 || errno != ESRCH {
                 let sessions = SessionDiscovery.discoverLiveSessions(includeWindow: false)
                 let match = sessions.first(where: { $0.record.pid == pid })
-                return (pid, match?.record.bundleId)
+                return (pid, match?.record.bundleId, match?.record.sandbox)
             }
             CLIOutput.fail(code: "process_not_found", message: "No live process found for pid \(pid)")
         }
-        let target = SessionDiscovery.resolveTarget(bundleId: bundleId, pid: pid)
-        return (target.record.pid, target.record.bundleId)
+        let target = SessionDiscovery.resolveTarget(bundleId: bundleId, sandbox: sandbox, pid: pid)
+        return (target.record.pid, target.record.bundleId, target.record.sandbox)
     }
 
     private static func isValidDurationToken(_ value: String) -> Bool {

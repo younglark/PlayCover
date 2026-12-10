@@ -93,17 +93,29 @@ final class AgentServer {
         let fileURL = AgentPaths.sessionsDir.appendingPathComponent("\(pid).json")
 
         let info = Bundle.main.infoDictionary
+        let sandboxCtx = PlaySandboxContext.shared
+        let bid = sandboxCtx.originalBundleId
         let appName = (info?["CFBundleDisplayName"] as? String)
             ?? (info?["CFBundleName"] as? String)
-            ?? (Bundle.main.bundleIdentifier ?? "PlayCoverApp")
+            ?? (bid.isEmpty ? "PlayCoverApp" : bid)
 
-        let payload: [String: Any] = [
+        var payload: [String: Any] = [
             "pid": pid,
-            "bundleId": Bundle.main.bundleIdentifier ?? "",
+            "bundleId": bid,
+            "runtimeBundleId": sandboxCtx.runtimeBundleId,
             "appName": appName,
             "port": Int(port),
             "startedAt": startedAtISO
         ]
+        if sandboxCtx.isSandbox, let sandbox = sandboxCtx.sandboxName {
+            payload["sandbox"] = sandbox
+            if let sandboxRoot = sandboxCtx.sandboxRoot {
+                payload["sandboxRoot"] = sandboxRoot
+            }
+            if let launchId = sandboxCtx.launchId {
+                payload["launchId"] = launchId
+            }
+        }
 
         if let data = try? JSONSerialization.data(withJSONObject: payload, options: [.prettyPrinted, .sortedKeys]) {
             try? data.write(to: fileURL, options: .atomic)
@@ -368,27 +380,41 @@ final class AgentServer {
         stateLock.unlock()
 
         let info = Bundle.main.infoDictionary
+        let sandboxCtx = PlaySandboxContext.shared
+        let bid = sandboxCtx.originalBundleId
         let appName = (info?["CFBundleDisplayName"] as? String)
             ?? (info?["CFBundleName"] as? String)
-            ?? (Bundle.main.bundleIdentifier ?? "PlayCoverApp")
+            ?? (bid.isEmpty ? "PlayCoverApp" : bid)
 
         let recStatus = ScreenRecorder.shared.recordingStatus()
         let metalStatus = MetalCaptureHook.statusDictionary()
 
-        return [
+        var payload: [String: Any] = [
             "ok": true,
             "pid": Int(ProcessInfo.processInfo.processIdentifier),
-            "bundleId": Bundle.main.bundleIdentifier ?? "",
+            "bundleId": bid,
+            "runtimeBundleId": sandboxCtx.runtimeBundleId,
             "appName": appName,
             "port": activePort,
             "startedAt": started,
             "isRecording": recStatus["recording"] as? Bool ?? false,
             "metal": metalStatus
         ]
+        if sandboxCtx.isSandbox, let sandbox = sandboxCtx.sandboxName {
+            payload["sandbox"] = sandbox
+            if let sandboxRoot = sandboxCtx.sandboxRoot {
+                payload["sandboxRoot"] = sandboxRoot
+            }
+            if let launchId = sandboxCtx.launchId {
+                payload["launchId"] = launchId
+            }
+        }
+        return payload
     }
 
     private func buildWindowPayload() -> [String: Any] {
         let hostInfo = AKInterface.shared?.hostWindowInfo?() ?? [:]
+        let sandboxCtx = PlaySandboxContext.shared
         let logicalSize: [String: Double] = [
             "width": Double(PlaySettings.shared.panelWidth),
             "height": Double(PlaySettings.shared.panelHeight),
@@ -398,10 +424,14 @@ final class AgentServer {
         var payload: [String: Any] = [
             "ok": true,
             "pid": Int(ProcessInfo.processInfo.processIdentifier),
-            "bundleId": Bundle.main.bundleIdentifier ?? "",
+            "bundleId": sandboxCtx.originalBundleId,
+            "runtimeBundleId": sandboxCtx.runtimeBundleId,
             "logicalSize": logicalSize,
             "metal": MetalCaptureHook.statusDictionary()
         ]
+        if sandboxCtx.isSandbox, let sandbox = sandboxCtx.sandboxName {
+            payload["sandbox"] = sandbox
+        }
         for (k, v) in hostInfo {
             payload[k] = v
         }

@@ -125,14 +125,12 @@ struct PlayDevicePanel {
 @objc public final class PlaySettings: NSObject {
     @objc public static let shared = PlaySettings()
 
-    let bundleIdentifier = Bundle.main.infoDictionary?["CFBundleIdentifier"] as? String ?? ""
+    let bundleIdentifier = PlaySandboxContext.shared.originalBundleId
     let settingsUrl: URL
     var settingsData: AppSettingsData
 
     override init() {
-        settingsUrl = URL(fileURLWithPath: "/Users/\(NSUserName())/Library/Containers/io.playcover.PlayCover")
-            .appendingPathComponent("App Settings")
-            .appendingPathComponent("\(bundleIdentifier).plist")
+        settingsUrl = PlaySandboxContext.shared.settingsURL
         do {
             let data = try Data(contentsOf: settingsUrl)
             settingsData = try PropertyListDecoder().decode(AppSettingsData.self, from: data)

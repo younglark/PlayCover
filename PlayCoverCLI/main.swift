@@ -3,6 +3,7 @@ import Foundation
 
 private struct CLIOptions {
     var bundleId: String?
+    var sandbox: String?
     var pid: Int32?
     var outputPath: String?
     var source: String = "auto"
@@ -20,36 +21,46 @@ private struct CLIOptions {
     var hudLog = false
     var relaunch = false
     var openResult = false
+    var spoofBundleId: Bool?
+    var gputrace: Bool?
+    var force = false
+    var newDeviceId = false
     var profile: String = "gpu"
     var positional: [String] = []
 }
 
 private enum CommandParser {
-    static let version = "0.4.0"
+    static let version = "0.5.0"
 
     static func printHelp() {
         let text = """
         playcover-ctl \(version) — PlayCover zero-TCC Agent CLI
 
         USAGE:
-          playcover-ctl list [--bundle-id <id>] [--pid <pid>]
-          playcover-ctl screenshot [--bundle-id <id>] [--pid <pid>] [-o <path>] [--source auto|metal|uikit]
-          playcover-ctl record --duration <sec> [--bundle-id <id>] [--pid <pid>] [-o <path>] [--fps 30]
-          playcover-ctl record start [--bundle-id <id>] [--pid <pid>] [-o <path>] [--fps 30] [--max-duration 300]
-          playcover-ctl record status [--bundle-id <id>] [--pid <pid>]
-          playcover-ctl record stop [--bundle-id <id>] [--pid <pid>] [-o <path>]
-          playcover-ctl perf [snapshot] [--bundle-id <id>] [--pid <pid>] [--window <sec>] [--reset]
-          playcover-ctl perf reset [--bundle-id <id>] [--pid <pid>]
-          playcover-ctl perf mem [--bundle-id <id>] [--pid <pid>] [--leaks] [--top <n>]
-          playcover-ctl perf cpu [--bundle-id <id>] [--pid <pid>] [--duration 3] [--top <n>]
-          playcover-ctl perf shaders [--bundle-id <id>] [--pid <pid>] [--last 2m]
-          playcover-ctl gputrace status [--bundle-id <id>] [--pid <pid>]
+          playcover-ctl list [--bundle-id <id>] [--sandbox <name>|default] [--pid <pid>]
+          playcover-ctl screenshot [--bundle-id <id>] [--sandbox <name>|default] [--pid <pid>] [-o <path>] [--source auto|metal|uikit]
+          playcover-ctl record --duration <sec> [--bundle-id <id>] [--sandbox <name>|default] [--pid <pid>] [-o <path>] [--fps 30]
+          playcover-ctl record start [--bundle-id <id>] [--sandbox <name>|default] [--pid <pid>] [-o <path>] [--fps 30] [--max-duration 300]
+          playcover-ctl record status [--bundle-id <id>] [--sandbox <name>|default] [--pid <pid>]
+          playcover-ctl record stop [--bundle-id <id>] [--sandbox <name>|default] [--pid <pid>] [-o <path>]
+          playcover-ctl perf [snapshot] [--bundle-id <id>] [--sandbox <name>|default] [--pid <pid>] [--window <sec>] [--reset]
+          playcover-ctl perf reset [--bundle-id <id>] [--sandbox <name>|default] [--pid <pid>]
+          playcover-ctl perf mem [--bundle-id <id>] [--sandbox <name>|default] [--pid <pid>] [--leaks] [--top <n>]
+          playcover-ctl perf cpu [--bundle-id <id>] [--sandbox <name>|default] [--pid <pid>] [--duration 3] [--top <n>]
+          playcover-ctl perf shaders [--bundle-id <id>] [--sandbox <name>|default] [--pid <pid>] [--last 2m]
+          playcover-ctl gputrace status [--bundle-id <id>] [--sandbox <name>|default] [--pid <pid>]
           playcover-ctl gputrace enable|disable [--bundle-id <id>] [--hud-log]
-          playcover-ctl gputrace launch [--bundle-id <id>] [--app <path>] [--hud-log] [--relaunch] [--timeout 15]
-          playcover-ctl gputrace [capture] [--bundle-id <id>] [--pid <pid>] [--frames 1] [--timeout 10] [-o <path.gputrace>] [--open]
+          playcover-ctl gputrace launch [--bundle-id <id>] [--sandbox <name>|default] [--app <path>] [--hud-log] [--relaunch] [--timeout 15]
+          playcover-ctl gputrace [capture] [--bundle-id <id>] [--sandbox <name>|default] [--pid <pid>] [--frames 1] [--timeout 10] [-o <path.gputrace>] [--open]
           playcover-ctl gputrace inspect <path.gputrace> [--top 25]
-          playcover-ctl trace [record] [--profile gpu|cpu|memory|full] [--duration 5] [--bundle-id <id>] [--pid <pid>] [-o <path.trace>] [--top 15] [--open]
+          playcover-ctl trace [record] [--profile gpu|cpu|memory|full] [--duration 5] [--bundle-id <id>] [--sandbox <name>|default] [--pid <pid>] [-o <path.trace>] [--top 15] [--open]
           playcover-ctl trace inspect <path.trace> [--top 15]
+          playcover-ctl sandbox launch --bundle-id <id> --sandbox <name> [--app <path>] [--relaunch] [--spoof-bundle-id|--no-spoof-bundle-id] [--gputrace|--no-gputrace] [--hud-log] [--timeout 15]
+          playcover-ctl sandbox list [--bundle-id <id>]
+          playcover-ctl sandbox status --bundle-id <id> --sandbox <name>
+          playcover-ctl sandbox stop --bundle-id <id> --sandbox <name>
+          playcover-ctl sandbox reset --bundle-id <id> --sandbox <name> [--new-device-id] [--force]
+          playcover-ctl sandbox delete --bundle-id <id> --sandbox <name> [--force]
           playcover-ctl --help | --version
         """
         FileHandle.standardOutput.write(Data((text + "\n").utf8))
@@ -72,6 +83,8 @@ private enum CommandParser {
             switch arg {
             case "--bundle-id":
                 opts.bundleId = nextValue(for: arg)
+            case "--sandbox":
+                opts.sandbox = nextValue(for: arg)
             case "--pid":
                 let raw = nextValue(for: arg)
                 guard let parsed = Int32(raw), parsed > 0 else {
@@ -138,6 +151,18 @@ private enum CommandParser {
                 opts.relaunch = true
             case "--open":
                 opts.openResult = true
+            case "--spoof-bundle-id":
+                opts.spoofBundleId = true
+            case "--no-spoof-bundle-id":
+                opts.spoofBundleId = false
+            case "--gputrace":
+                opts.gputrace = true
+            case "--no-gputrace":
+                opts.gputrace = false
+            case "--force":
+                opts.force = true
+            case "--new-device-id":
+                opts.newDeviceId = true
             case "--profile":
                 opts.profile = nextValue(for: arg)
             case "-h", "--help":
@@ -157,13 +182,14 @@ private enum CommandParser {
 
 private enum Commands {
     static func runList(_ opts: CLIOptions) {
-        var sessions = SessionDiscovery.discoverLiveSessions(includeWindow: true)
-        if let pid = opts.pid {
-            sessions = sessions.filter { $0.record.pid == pid }
-        }
-        if let bid = opts.bundleId, !bid.isEmpty {
-            sessions = sessions.filter { $0.record.bundleId == bid }
-        }
+        let canonicalSandbox = SessionDiscovery.normalizedSandboxFilter(opts.sandbox)
+        let all = SessionDiscovery.discoverLiveSessions(includeWindow: true)
+        let sessions = SessionFilter.filter(
+            records: all,
+            bundleId: opts.bundleId,
+            sandbox: canonicalSandbox,
+            pid: opts.pid
+        )
         CLIOutput.printJSON([
             "ok": true,
             "count": sessions.count,
@@ -172,7 +198,7 @@ private enum Commands {
     }
 
     static func runScreenshot(_ opts: CLIOptions) {
-        let target = SessionDiscovery.resolveTarget(bundleId: opts.bundleId, pid: opts.pid)
+        let target = SessionDiscovery.resolveTarget(bundleId: opts.bundleId, sandbox: opts.sandbox, pid: opts.pid)
         switch HTTPClient.request(
             method: "POST",
             port: target.record.port,
@@ -206,7 +232,7 @@ private enum Commands {
     }
 
     static func runRecordStart(_ opts: CLIOptions) {
-        let target = SessionDiscovery.resolveTarget(bundleId: opts.bundleId, pid: opts.pid)
+        let target = SessionDiscovery.resolveTarget(bundleId: opts.bundleId, sandbox: opts.sandbox, pid: opts.pid)
         switch HTTPClient.request(
             method: "POST",
             port: target.record.port,
@@ -219,7 +245,7 @@ private enum Commands {
             if resp.statusCode == 200, payload["ok"] as? Bool == true {
                 let recId = payload["recordingId"] as? String ?? ""
                 SessionDiscovery.savePendingRecording(
-                    bundleId: target.record.bundleId,
+                    pid: target.record.pid,
                     recordingId: recId,
                     desiredOutput: opts.outputPath
                 )
@@ -237,7 +263,7 @@ private enum Commands {
     }
 
     static func runRecordStatus(_ opts: CLIOptions) {
-        let target = SessionDiscovery.resolveTarget(bundleId: opts.bundleId, pid: opts.pid)
+        let target = SessionDiscovery.resolveTarget(bundleId: opts.bundleId, sandbox: opts.sandbox, pid: opts.pid)
         switch HTTPClient.request(
             method: "GET",
             port: target.record.port,
@@ -255,7 +281,7 @@ private enum Commands {
     }
 
     static func runRecordStop(_ opts: CLIOptions) {
-        let target = SessionDiscovery.resolveTarget(bundleId: opts.bundleId, pid: opts.pid)
+        let target = SessionDiscovery.resolveTarget(bundleId: opts.bundleId, sandbox: opts.sandbox, pid: opts.pid)
         let payload = stopRecording(target: target, explicitOutput: opts.outputPath)
         CLIOutput.printJSON(payload)
         if payload["ok"] as? Bool != true {
@@ -270,7 +296,7 @@ private enum Commands {
                 message: "Specify --duration <sec> or a subcommand: record start|status|stop"
             )
         }
-        let target = SessionDiscovery.resolveTarget(bundleId: opts.bundleId, pid: opts.pid)
+        let target = SessionDiscovery.resolveTarget(bundleId: opts.bundleId, sandbox: opts.sandbox, pid: opts.pid)
 
         switch HTTPClient.request(
             method: "POST",
@@ -344,7 +370,7 @@ private enum Commands {
             var payload = resp.json
             let recId = payload["recordingId"] as? String
             let savedOut = SessionDiscovery.consumePendingOutput(
-                bundleId: target.record.bundleId,
+                pid: target.record.pid,
                 recordingId: recId
             )
             let desiredOut = explicitOutput ?? savedOut
@@ -420,6 +446,7 @@ case "perf":
     let opts = CommandParser.parseFlags(flagArgs)
     let perfOpts = PerfCLIOptions(
         bundleId: opts.bundleId,
+        sandbox: opts.sandbox,
         pid: opts.pid,
         window: opts.window,
         reset: opts.reset,
@@ -456,6 +483,7 @@ case "gputrace":
     let opts = CommandParser.parseFlags(flagArgs)
     let gpOpts = GPUTRaceCLIOptions(
         bundleId: opts.bundleId,
+        sandbox: opts.sandbox,
         pid: opts.pid,
         outputPath: opts.outputPath,
         appPath: opts.appPath,
@@ -497,6 +525,7 @@ case "trace":
     let opts = CommandParser.parseFlags(flagArgs)
     let traceOpts = TraceCLIOptions(
         bundleId: opts.bundleId,
+        sandbox: opts.sandbox,
         pid: opts.pid,
         outputPath: opts.outputPath,
         profile: opts.profile,
@@ -512,6 +541,43 @@ case "trace":
         TraceCommands.runInspect(traceOpts)
     default:
         CLIOutput.fail(code: "invalid_arguments", message: "Unknown trace subcommand: \(sub)")
+    }
+case "sandbox":
+    let subArgs = Array(args.dropFirst())
+    guard let sub = subArgs.first, !sub.hasPrefix("-") else {
+        CLIOutput.fail(
+            code: "invalid_arguments",
+            message: "Specify a sandbox subcommand: launch | list | status | stop | reset | delete"
+        )
+    }
+    let opts = CommandParser.parseFlags(Array(subArgs.dropFirst()))
+    let sbOpts = SandboxCLIOptions(
+        bundleId: opts.bundleId,
+        sandbox: opts.sandbox,
+        appPath: opts.appPath,
+        relaunch: opts.relaunch,
+        spoofBundleId: opts.spoofBundleId,
+        gputrace: opts.gputrace,
+        hudLog: opts.hudLog,
+        force: opts.force,
+        newDeviceId: opts.newDeviceId,
+        timeout: opts.timeout
+    )
+    switch sub {
+    case "launch":
+        SandboxCommands.runLaunch(sbOpts)
+    case "list":
+        SandboxCommands.runList(sbOpts)
+    case "status":
+        SandboxCommands.runStatus(sbOpts)
+    case "stop":
+        SandboxCommands.runStop(sbOpts)
+    case "reset":
+        SandboxCommands.runReset(sbOpts)
+    case "delete":
+        SandboxCommands.runDelete(sbOpts)
+    default:
+        CLIOutput.fail(code: "invalid_arguments", message: "Unknown sandbox subcommand: \(sub)")
     }
 default:
     CLIOutput.fail(code: "invalid_arguments", message: "Unknown command: \(command)")

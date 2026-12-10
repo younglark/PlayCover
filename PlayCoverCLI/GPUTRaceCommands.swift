@@ -3,6 +3,7 @@ import Foundation
 
 struct GPUTRaceCLIOptions {
     var bundleId: String?
+    var sandbox: String?
     var pid: Int32?
     var outputPath: String?
     var appPath: String?
@@ -20,13 +21,8 @@ enum GPUTRaceCommands {
         SessionDiscovery.agentRoot.appendingPathComponent("flags", isDirectory: true)
     }
 
-    private static var applicationsDir: URL {
-        FileManager.default.homeDirectoryForCurrentUser
-            .appendingPathComponent("Library/Containers/io.playcover.PlayCover/Applications", isDirectory: true)
-    }
-
     static func runStatus(_ opts: GPUTRaceCLIOptions) {
-        let target = SessionDiscovery.resolveTarget(bundleId: opts.bundleId, pid: opts.pid)
+        let target = SessionDiscovery.resolveTarget(bundleId: opts.bundleId, sandbox: opts.sandbox, pid: opts.pid)
         switch HTTPClient.request(
             method: "GET",
             port: target.record.port,
@@ -38,7 +34,12 @@ enum GPUTRaceCommands {
             payload["pid"] = Int(target.record.pid)
             payload["bundleId"] = target.record.bundleId
             payload["appName"] = target.record.appName
-            payload["persistedFlags"] = readFlags(bundleId: target.record.bundleId)
+            if let sandbox = target.record.sandbox, !sandbox.isEmpty {
+                payload["sandbox"] = sandbox
+                payload["flagScope"] = "launch_env_only"
+            } else {
+                payload["persistedFlags"] = readFlags(bundleId: target.record.bundleId)
+            }
             CLIOutput.printJSON(payload)
             if resp.statusCode != 200 || (resp.json["ok"] as? Bool != true) {
                 exit(1)
@@ -49,6 +50,13 @@ enum GPUTRaceCommands {
     }
 
     static func runSetFlag(_ opts: GPUTRaceCLIOptions, enabled: Bool) {
+        let canonicalSandbox = SessionDiscovery.normalizedSandboxFilter(opts.sandbox)
+        if let canonicalSandbox, canonicalSandbox != "default" {
+            CLIOutput.fail(
+                code: "unsupported_for_sandbox",
+                message: "Named sandboxes ignore shared global flags/<bundleId>.json. Use 'playcover-ctl sandbox launch --sandbox \(canonicalSandbox) \(enabled ? "--gputrace" : "--no-gputrace")' instead."
+            )
+        }
         let bid = resolveBundleIdForFlag(opts)
         let fm = FileManager.default
         try? fm.createDirectory(at: flagsDir, withIntermediateDirectories: true)
@@ -82,13 +90,36 @@ enum GPUTRaceCommands {
     }
 
     static func runLaunch(_ opts: GPUTRaceCLIOptions) {
-        let resolvedApp = resolveAppBundle(bundleId: opts.bundleId, appPath: opts.appPath)
+        let canonicalSandbox = SessionDiscovery.normalizedSandboxFilter(opts.sandbox)
+        if let canonicalSandbox, canonicalSandbox != "default" {
+            let sbOpts = SandboxCLIOptions(
+                bundleId: opts.bundleId,
+                sandbox: canonicalSandbox,
+                appPath: opts.appPath,
+                relaunch: opts.relaunch,
+                spoofBundleId: nil,
+                gputrace: true,
+                hudLog: opts.hudLog,
+                force: false,
+                newDeviceId: false,
+                timeout: opts.timeout
+            )
+            SandboxCommands.runLaunch(sbOpts)
+            return
+        }
+
+        let resolvedApp = AppBundleLocator.resolveAppBundle(
+            bundleId: opts.bundleId,
+            appPath: opts.appPath,
+            commandName: "gputrace launch"
+        )
         let bundleId = resolvedApp.bundleId
         let appURL = resolvedApp.url
         let launchTimeout = min(60.0, max(3.0, opts.timeout ?? 15.0))
 
+        // Only inspect/manage the primary (unsandboxed) instance so running sandboxes are never killed.
         let existing = SessionDiscovery.discoverLiveSessions(includeWindow: false)
-            .filter { $0.record.bundleId == bundleId }
+            .filter { $0.record.bundleId == bundleId && $0.record.sandbox == nil }
 
         if let active = existing.first {
             if !opts.relaunch {
@@ -162,7 +193,7 @@ enum GPUTRaceCommands {
         var readySession: LiveSession?
         while Date() < deadline {
             let matches = SessionDiscovery.discoverLiveSessions(includeWindow: false)
-                .filter { $0.record.bundleId == bundleId }
+                .filter { $0.record.bundleId == bundleId && $0.record.sandbox == nil }
             if let first = matches.first {
                 readySession = first
                 break
@@ -203,7 +234,7 @@ enum GPUTRaceCommands {
     }
 
     static func runCapture(_ opts: GPUTRaceCLIOptions) {
-        let target = SessionDiscovery.resolveTarget(bundleId: opts.bundleId, pid: opts.pid)
+        let target = SessionDiscovery.resolveTarget(bundleId: opts.bundleId, sandbox: opts.sandbox, pid: opts.pid)
         let frames = min(5, max(1, opts.frames))
         let captureTimeout = min(60.0, max(1.0, opts.timeout ?? 10.0))
 
@@ -218,6 +249,9 @@ enum GPUTRaceCommands {
             var payload = resp.json
             payload["pid"] = Int(target.record.pid)
             payload["bundleId"] = target.record.bundleId
+            if let sandbox = target.record.sandbox {
+                payload["sandbox"] = sandbox
+            }
 
             if resp.statusCode == 200,
                payload["ok"] as? Bool == true,
@@ -366,11 +400,11 @@ enum GPUTRaceCommands {
         if let bid = opts.bundleId, !bid.isEmpty {
             return bid
         }
-        if opts.pid != nil {
-            return SessionDiscovery.resolveTarget(bundleId: nil, pid: opts.pid).record.bundleId
+        if opts.pid != nil || opts.sandbox != nil {
+            return SessionDiscovery.resolveTarget(bundleId: nil, sandbox: opts.sandbox, pid: opts.pid).record.bundleId
         }
         if let appPath = opts.appPath {
-            return resolveAppBundle(bundleId: nil, appPath: appPath).bundleId
+            return AppBundleLocator.resolveAppBundle(bundleId: nil, appPath: appPath, commandName: "gputrace").bundleId
         }
         let live = SessionDiscovery.discoverLiveSessions(includeWindow: false)
         if live.count == 1 {
@@ -380,66 +414,6 @@ enum GPUTRaceCommands {
             code: "invalid_arguments",
             message: "Specify --bundle-id <id> (or --app <path> / --pid <pid>) to update gputrace flags."
         )
-    }
-
-    private static func resolveAppBundle(bundleId: String?, appPath: String?) -> (bundleId: String, url: URL) {
-        let fm = FileManager.default
-        if let appPath {
-            let expanded = (appPath as NSString).expandingTildeInPath
-            let url = URL(fileURLWithPath: expanded).standardizedFileURL
-            guard fm.fileExists(atPath: url.path) else {
-                CLIOutput.fail(code: "app_not_found", message: "App bundle not found at \(url.path)")
-            }
-            guard let bid = bundleIdentifier(forAppURL: url) else {
-                CLIOutput.fail(code: "invalid_app_bundle", message: "Could not read CFBundleIdentifier from \(url.path)")
-            }
-            return (bid, url)
-        }
-
-        if let bid = bundleId, !bid.isEmpty {
-            let direct = applicationsDir.appendingPathComponent("\(bid).app", isDirectory: true)
-            if fm.fileExists(atPath: direct.path) {
-                return (bid, direct)
-            }
-            if let entries = try? fm.contentsOfDirectory(at: applicationsDir, includingPropertiesForKeys: nil) {
-                for url in entries where url.pathExtension == "app" {
-                    if bundleIdentifier(forAppURL: url) == bid {
-                        return (bid, url)
-                    }
-                }
-            }
-            CLIOutput.fail(
-                code: "app_not_found",
-                message: "No PlayCover app bundle found for bundleId '\(bid)' under \(applicationsDir.path)"
-            )
-        }
-
-        let live = SessionDiscovery.discoverLiveSessions(includeWindow: false)
-        if live.count == 1 {
-            return resolveAppBundle(bundleId: live[0].record.bundleId, appPath: nil)
-        }
-        CLIOutput.fail(
-            code: "invalid_arguments",
-            message: "Specify --bundle-id <id> or --app <path> for 'gputrace launch'."
-        )
-    }
-
-    private static func bundleIdentifier(forAppURL appURL: URL) -> String? {
-        let plistURL = appURL.appendingPathComponent("Info.plist")
-        guard let data = try? Data(contentsOf: plistURL),
-              let dict = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any],
-              let bid = dict["CFBundleIdentifier"] as? String,
-              !bid.isEmpty else {
-            let wrapperPlistURL = appURL.appendingPathComponent("Wrapper/Bundle.app/Info.plist")
-            if let data = try? Data(contentsOf: wrapperPlistURL),
-               let dict = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any],
-               let bid = dict["CFBundleIdentifier"] as? String,
-               !bid.isEmpty {
-                return bid
-            }
-            return nil
-        }
-        return bid
     }
 
     private static func parseMetadataPlist(traceURL: URL) -> [String: Any] {

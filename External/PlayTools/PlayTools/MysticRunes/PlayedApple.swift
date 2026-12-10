@@ -26,7 +26,14 @@ public class PlayKeychain: NSObject {
     // SecItemAdd(CFDictionaryRef attributes, CFTypeRef *result)
     @objc static public func add(_ attributes: NSDictionary,
                                  result: UnsafeMutablePointer<Unmanaged<CFTypeRef>?>?) -> OSStatus {
-        guard let keychainDict = playChainDB.insert(attributes) else {
+        let keychainDict: NSMutableDictionary
+        switch playChainDB.insertItem(attributes) {
+        case .inserted(let dict):
+            keychainDict = dict
+        case .duplicate:
+            debugLogger("Duplicate keychain item in db")
+            return errSecDuplicateItem
+        case .failed:
             debugLogger("Failed to write keychain file")
             return errSecIO
         }
@@ -212,9 +219,15 @@ public class PlayKeychain: NSObject {
         }
         var parametersCopy = parameters as! [String: Any] // swiftlint:disable:this force_cast
         parametersCopy[kSecPrivateKeyAttrs as String] = privateKeyAttrs
-        var error: Unmanaged<CFError>?
-        guard let key = SecKeyCreateRandomKey(parametersCopy as CFDictionary, &error) else {
-            debugLogger("Failed to create random key: \(error!.takeRetainedValue())")
+        var localError: Unmanaged<CFError>?
+        guard let key = SecKeyCreateRandomKey(parametersCopy as CFDictionary, &localError) else {
+            if let localError {
+                let retained = localError.takeRetainedValue()
+                debugLogger("Failed to create random key: \(retained)")
+                error?.pointee = Unmanaged.passRetained(retained)
+            } else {
+                debugLogger("Failed to create random key: unknown error")
+            }
             return nil
         }
         if isPermanent {
@@ -227,7 +240,10 @@ public class PlayKeychain: NSObject {
             keychainDict["kcls"] = parameters[kSecAttrKeyClass as String]
             keychainDict["v_Data"] = SecKeyCopyExternalRepresentation(key, nil) as? Data
             keychainDict["r_Attributes"] = 1
-            guard playChainDB.insert(keychainDict as NSDictionary) != nil else {
+            switch playChainDB.insertItem(keychainDict as NSDictionary) {
+            case .inserted:
+                break
+            case .duplicate, .failed:
                 debugLogger("Failed to write keychain file")
                 return nil
             }
@@ -254,39 +270,50 @@ public class PlayKeychain: NSObject {
         parametersCopy[kSecPublicKeyAttrs as String] = publicKeyAttrs
         var newPublicKey: SecKey?
         var newPrivateKey: SecKey?
-        guard SecKeyGeneratePair(parametersCopy as CFDictionary, &newPublicKey, &newPrivateKey) != 0 else {
-            debugLogger("Failed to generate key pair.")
-            return errSecMissingEntitlement
+        let status = SecKeyGeneratePair(parametersCopy as CFDictionary, &newPublicKey, &newPrivateKey)
+        guard status == errSecSuccess, let publicKeyRef = newPublicKey, let privateKeyRef = newPrivateKey else {
+            debugLogger("Failed to generate key pair: \(status)")
+            return status != errSecSuccess ? status : errSecParam
         }
-        if isPrivatePermanent {
+        if isPrivatePermanent || isPublicPermanent {
             // Add the keys to the keychain db with the original attributes
-            let publicKeyRef = newPublicKey
-            let privateKeyRef = newPrivateKey
             var publicKeyDict = [String: Any]()
             publicKeyDict[kSecClass as String] = kSecClassKey
             publicKeyDict[kSecAttrKeyType as String] = parameters[kSecAttrKeyType as String]
             publicKeyDict[kSecAttrKeyClass as String] = kSecAttrKeyClassPublic
             publicKeyDict["type"] = parameters[kSecAttrKeyType as String]
             publicKeyDict["kcls"] = kSecAttrKeyClassPublic
-            publicKeyDict["v_Data"] = SecKeyCopyExternalRepresentation(publicKeyRef!, nil) as? Data
+            publicKeyDict["v_Data"] = SecKeyCopyExternalRepresentation(publicKeyRef, nil) as? Data
             publicKeyDict["r_Attributes"] = 1
-            guard playChainDB.insert(publicKeyDict as NSDictionary) != nil else {
-                debugLogger("Failed to write public key to keychain db")
-                return errSecMissingEntitlement
+            if isPublicPermanent {
+                switch playChainDB.insertItem(publicKeyDict as NSDictionary) {
+                case .inserted:
+                    break
+                case .duplicate, .failed:
+                    debugLogger("Failed to write public key to keychain db")
+                    return errSecMissingEntitlement
+                }
             }
-            var privateKeyDict = [String: Any]()
-            privateKeyDict[kSecClass as String] = kSecClassKey
-            privateKeyDict[kSecAttrKeyType as String] = parameters[kSecAttrKeyType as String]
-            privateKeyDict[kSecAttrKeyClass as String] = kSecAttrKeyClassPrivate
-            privateKeyDict["type"] = parameters[kSecAttrKeyType as String]
-            privateKeyDict["kcls"] = kSecAttrKeyClassPrivate
-            privateKeyDict["v_Data"] = SecKeyCopyExternalRepresentation(privateKeyRef!, nil) as? Data
-            privateKeyDict["r_Attributes"] = 1
-            guard playChainDB.insert(privateKeyDict as NSDictionary) != nil else {
-                debugLogger("Failed to write private key to keychain db")
-                return errSecMissingEntitlement
+            if isPrivatePermanent {
+                var privateKeyDict = [String: Any]()
+                privateKeyDict[kSecClass as String] = kSecClassKey
+                privateKeyDict[kSecAttrKeyType as String] = parameters[kSecAttrKeyType as String]
+                privateKeyDict[kSecAttrKeyClass as String] = kSecAttrKeyClassPrivate
+                privateKeyDict["type"] = parameters[kSecAttrKeyType as String]
+                privateKeyDict["kcls"] = kSecAttrKeyClassPrivate
+                privateKeyDict["v_Data"] = SecKeyCopyExternalRepresentation(privateKeyRef, nil) as? Data
+                privateKeyDict["r_Attributes"] = 1
+                switch playChainDB.insertItem(privateKeyDict as NSDictionary) {
+                case .inserted:
+                    break
+                case .duplicate, .failed:
+                    debugLogger("Failed to write private key to keychain db")
+                    return errSecMissingEntitlement
+                }
             }
         }
+        publicKey?.pointee = Unmanaged.passRetained(publicKeyRef)
+        privateKey?.pointee = Unmanaged.passRetained(privateKeyRef)
         return errSecSuccess
     }
 }

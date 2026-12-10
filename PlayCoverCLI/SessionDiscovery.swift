@@ -1,18 +1,26 @@
 import Darwin
 import Foundation
 
-struct AgentSessionRecord: Codable {
+struct AgentSessionRecord: Codable, SessionRecordMatchable {
     let pid: Int32
     let bundleId: String
+    let runtimeBundleId: String?
     let appName: String
     let port: Int
     let startedAt: String
+    let sandbox: String?
+    let sandboxRoot: String?
+    let launchId: String?
 }
 
-struct LiveSession {
+struct LiveSession: SessionRecordMatchable {
     let record: AgentSessionRecord
     let health: [String: Any]
     let window: [String: Any]?
+
+    var pid: Int32 { record.pid }
+    var bundleId: String { record.bundleId }
+    var sandbox: String? { record.sandbox }
 
     func toDictionary() -> [String: Any] {
         var dict: [String: Any] = [
@@ -23,6 +31,15 @@ struct LiveSession {
             "startedAt": record.startedAt,
             "isRecording": health["isRecording"] as? Bool ?? false
         ]
+        if let runtimeBundleId = record.runtimeBundleId, !runtimeBundleId.isEmpty {
+            dict["runtimeBundleId"] = runtimeBundleId
+        }
+        if let sandbox = record.sandbox, !sandbox.isEmpty {
+            dict["sandbox"] = sandbox
+        }
+        if let sandboxRoot = record.sandboxRoot, !sandboxRoot.isEmpty {
+            dict["sandboxRoot"] = sandboxRoot
+        }
         if let window {
             if let windowNumber = window["windowNumber"] { dict["windowId"] = windowNumber }
             if let logicalSize = window["logicalSize"] { dict["logicalSize"] = logicalSize }
@@ -35,18 +52,94 @@ struct LiveSession {
     }
 }
 
+enum AppBundleLocator {
+    static var applicationsDir: URL {
+        SessionDiscovery.playCoverContainerRoot.appendingPathComponent("Applications", isDirectory: true)
+    }
+
+    static func resolveAppBundle(
+        bundleId: String?,
+        appPath: String?,
+        commandName: String
+    ) -> (bundleId: String, url: URL) {
+        let fm = FileManager.default
+        if let appPath, !appPath.isEmpty {
+            let expanded = (appPath as NSString).expandingTildeInPath
+            let url = URL(fileURLWithPath: expanded).standardizedFileURL
+            guard fm.fileExists(atPath: url.path) else {
+                CLIOutput.fail(code: "app_not_found", message: "App bundle not found at \(url.path)")
+            }
+            guard let bid = bundleIdentifier(forAppURL: url) else {
+                CLIOutput.fail(code: "invalid_app_bundle", message: "Could not read CFBundleIdentifier from \(url.path)")
+            }
+            return (bid, url)
+        }
+
+        if let bid = bundleId, !bid.isEmpty {
+            let direct = applicationsDir.appendingPathComponent("\(bid).app", isDirectory: true)
+            if fm.fileExists(atPath: direct.path) {
+                return (bid, direct)
+            }
+            if let entries = try? fm.contentsOfDirectory(at: applicationsDir, includingPropertiesForKeys: nil) {
+                for url in entries where url.pathExtension == "app" {
+                    if bundleIdentifier(forAppURL: url) == bid {
+                        return (bid, url)
+                    }
+                }
+            }
+            CLIOutput.fail(
+                code: "app_not_found",
+                message: "No PlayCover app bundle found for bundleId '\(bid)' under \(applicationsDir.path)"
+            )
+        }
+
+        let live = SessionDiscovery.discoverLiveSessions(includeWindow: false)
+        if live.count == 1, live[0].record.sandbox == nil {
+            return resolveAppBundle(bundleId: live[0].record.bundleId, appPath: nil, commandName: commandName)
+        }
+        CLIOutput.fail(
+            code: "invalid_arguments",
+            message: "Specify --bundle-id <id> or --app <path> for '\(commandName)'."
+        )
+    }
+
+    static func bundleIdentifier(forAppURL appURL: URL) -> String? {
+        let plistURL = appURL.appendingPathComponent("Info.plist")
+        if let data = try? Data(contentsOf: plistURL),
+           let dict = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any],
+           let bid = (dict["PlayCoverOriginalBundleID"] as? String) ?? (dict["CFBundleIdentifier"] as? String),
+           !bid.isEmpty {
+            return bid
+        }
+        let wrapperPlistURL = appURL.appendingPathComponent("Wrapper/Bundle.app/Info.plist")
+        if let data = try? Data(contentsOf: wrapperPlistURL),
+           let dict = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any],
+           let bid = dict["CFBundleIdentifier"] as? String,
+           !bid.isEmpty {
+            return bid
+        }
+        return nil
+    }
+}
+
 enum SessionDiscovery {
-    static var agentRoot: URL {
+    static var playCoverContainerRoot: URL {
         FileManager.default.homeDirectoryForCurrentUser
-            .appendingPathComponent("Library/Containers/io.playcover.PlayCover/Agent", isDirectory: true)
+            .appendingPathComponent("Library/Containers/io.playcover.PlayCover", isDirectory: true)
+    }
+
+    static var agentRoot: URL {
+        playCoverContainerRoot.appendingPathComponent("Agent", isDirectory: true)
     }
 
     static var sessionsDir: URL {
         agentRoot.appendingPathComponent("sessions", isDirectory: true)
     }
 
+    static var recordingsDirOverride: URL?
+
     static var recordingsDir: URL {
-        agentRoot.appendingPathComponent("recordings", isDirectory: true)
+        recordingsDirOverride ?? agentRoot.appendingPathComponent("recordings", isDirectory: true)
     }
 
     static func discoverLiveSessions(includeWindow: Bool = true) -> [LiveSession] {
@@ -73,6 +166,10 @@ enum SessionDiscovery {
 
             switch HTTPClient.request(method: "GET", port: rec.port, path: "/v1/health", timeout: 1.5) {
             case .success(let resp) where resp.statusCode == 200 && (resp.json["ok"] as? Bool == true):
+                if let healthPID = resp.json["pid"] as? Int, healthPID != Int(rec.pid) {
+                    try? fm.removeItem(at: fileURL)
+                    continue
+                }
                 var winInfo: [String: Any]?
                 if includeWindow {
                     if case .success(let wResp) = HTTPClient.request(
@@ -93,7 +190,17 @@ enum SessionDiscovery {
         return live.sorted { $0.record.pid < $1.record.pid }
     }
 
-    static func resolveTarget(bundleId: String?, pid: Int32?) -> LiveSession {
+    static func normalizedSandboxFilter(_ sandbox: String?) -> String? {
+        switch SessionFilter.parseFilterSandbox(sandbox) {
+        case .success(let value):
+            return value
+        case .failure(let error):
+            CLIOutput.fail(code: "invalid_sandbox_name", message: error.message)
+        }
+    }
+
+    static func resolveTarget(bundleId: String?, sandbox: String? = nil, pid: Int32?) -> LiveSession {
+        let canonicalSandbox = normalizedSandboxFilter(sandbox)
         let all = discoverLiveSessions(includeWindow: false)
         if all.isEmpty {
             CLIOutput.fail(
@@ -103,13 +210,12 @@ enum SessionDiscovery {
             )
         }
 
-        var filtered = all
-        if let pid {
-            filtered = filtered.filter { $0.record.pid == pid }
-        }
-        if let bundleId, !bundleId.isEmpty {
-            filtered = filtered.filter { $0.record.bundleId == bundleId }
-        }
+        let filtered = SessionFilter.filter(
+            records: all,
+            bundleId: bundleId,
+            sandbox: canonicalSandbox,
+            pid: pid
+        )
 
         if filtered.isEmpty {
             CLIOutput.fail(
@@ -122,7 +228,7 @@ enum SessionDiscovery {
         if filtered.count > 1 {
             CLIOutput.fail(
                 code: "ambiguous_target",
-                message: "Multiple PlayCover apps are running. Specify --bundle-id or --pid.",
+                message: "Multiple PlayCover app instances are running. Specify --bundle-id, --sandbox <name>|default, or --pid.",
                 extra: ["candidates": filtered.map { $0.toDictionary() }]
             )
         }
@@ -130,12 +236,12 @@ enum SessionDiscovery {
         return filtered[0]
     }
 
-    static func savePendingRecording(bundleId: String, recordingId: String, desiredOutput: String?) {
+    static func savePendingRecording(pid: Int32, recordingId: String, desiredOutput: String?) {
         let fm = FileManager.default
         try? fm.createDirectory(at: recordingsDir, withIntermediateDirectories: true)
-        let metaURL = recordingsDir.appendingPathComponent("\(bundleId).json")
+        let metaURL = recordingsDir.appendingPathComponent("pid-\(pid).json")
         var dict: [String: Any] = [
-            "bundleId": bundleId,
+            "pid": Int(pid),
             "recordingId": recordingId
         ]
         if let desiredOutput {
@@ -146,8 +252,8 @@ enum SessionDiscovery {
         }
     }
 
-    static func consumePendingOutput(bundleId: String, recordingId: String?) -> String? {
-        let metaURL = recordingsDir.appendingPathComponent("\(bundleId).json")
+    static func consumePendingOutput(pid: Int32, recordingId: String?) -> String? {
+        let metaURL = recordingsDir.appendingPathComponent("pid-\(pid).json")
         defer { try? FileManager.default.removeItem(at: metaURL) }
 
         guard let data = try? Data(contentsOf: metaURL),

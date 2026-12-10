@@ -3,6 +3,7 @@ import Foundation
 
 struct TraceCLIOptions {
     var bundleId: String?
+    var sandbox: String?
     var pid: Int32?
     var outputPath: String?
     var profile: String = "gpu"
@@ -33,10 +34,11 @@ enum TraceCommands {
             )
         }
 
-        let targetInfo = resolvePID(bundleId: opts.bundleId, pid: opts.pid)
+        let targetInfo = resolvePID(bundleId: opts.bundleId, sandbox: opts.sandbox, pid: opts.pid)
         let dur = min(60, max(1, opts.duration))
         let traceURL = resolveOutputURL(explicitPath: opts.outputPath,
                                         bundleId: targetInfo.bundleId,
+                                        sandbox: targetInfo.sandbox,
                                         pid: targetInfo.pid,
                                         profile: profileName)
 
@@ -88,6 +90,9 @@ enum TraceCommands {
         }
         payload["pid"] = Int(targetInfo.pid)
         payload["bundleId"] = targetInfo.bundleId ?? ""
+        if let sandbox = targetInfo.sandbox, !sandbox.isEmpty {
+            payload["sandbox"] = sandbox
+        }
         payload["profile"] = profileName
         payload["instruments"] = instruments
         payload["requestedDurationSeconds"] = dur
@@ -141,21 +146,22 @@ enum TraceCommands {
 
     // MARK: - Helpers
 
-    private static func resolvePID(bundleId: String?, pid: Int32?) -> (pid: Int32, bundleId: String?) {
-        if let pid, bundleId == nil {
+    private static func resolvePID(bundleId: String?, sandbox: String?, pid: Int32?) -> (pid: Int32, bundleId: String?, sandbox: String?) {
+        if let pid, bundleId == nil, sandbox == nil {
             if kill(pid, 0) == 0 || errno != ESRCH {
                 let sessions = SessionDiscovery.discoverLiveSessions(includeWindow: false)
                 let match = sessions.first(where: { $0.record.pid == pid })
-                return (pid, match?.record.bundleId)
+                return (pid, match?.record.bundleId, match?.record.sandbox)
             }
             CLIOutput.fail(code: "process_not_found", message: "No live process found for pid \(pid)")
         }
-        let target = SessionDiscovery.resolveTarget(bundleId: bundleId, pid: pid)
-        return (target.record.pid, target.record.bundleId)
+        let target = SessionDiscovery.resolveTarget(bundleId: bundleId, sandbox: sandbox, pid: pid)
+        return (target.record.pid, target.record.bundleId, target.record.sandbox)
     }
 
     private static func resolveOutputURL(explicitPath: String?,
                                          bundleId: String?,
+                                         sandbox: String?,
                                          pid: Int32,
                                          profile: String) -> URL {
         if let explicitPath, !explicitPath.isEmpty {
@@ -164,11 +170,15 @@ enum TraceCommands {
             return URL(fileURLWithPath: normalized).standardizedFileURL
         }
         let folder = (bundleId?.isEmpty == false) ? (bundleId ?? "pid-\(pid)") : "pid-\(pid)"
+        let sandboxFolder = (sandbox?.isEmpty == false) ? (sandbox ?? "default") : "default"
         let df = DateFormatter()
         df.locale = Locale(identifier: "en_US_POSIX")
         df.dateFormat = "yyyyMMdd-HHmmss"
-        let name = "\(df.string(from: Date()))_\(profile).trace"
-        return tracesDir.appendingPathComponent(folder, isDirectory: true).appendingPathComponent(name)
+        let name = "\(df.string(from: Date()))_pid\(pid)_\(profile).trace"
+        return tracesDir
+            .appendingPathComponent(folder, isDirectory: true)
+            .appendingPathComponent(sandboxFolder, isDirectory: true)
+            .appendingPathComponent(name)
     }
 
     private static func directorySizeBytes(_ url: URL) -> UInt64 {

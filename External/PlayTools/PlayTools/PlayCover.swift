@@ -13,6 +13,7 @@ public class PlayCover: NSObject {
 
     @objc static public func launch() {
         quitWhenClose()
+        PlaySandboxInstallWindowTitleHook()
         MetalPerfHook.install()
         MetalCaptureHook.install()
         AKInterface.initialize()
@@ -25,7 +26,9 @@ public class PlayCover: NSObject {
         )
         PlayScreen.shared.initialize()
         PlayInput.shared.initialize()
-        DiscordIPC.shared.initialize()
+        if !PlaySandboxContext.shared.isSandbox {
+            DiscordIPC.shared.initialize()
+        }
         AgentServer.shared.start()
         NotificationCenter.default.addObserver(
             forName: NSNotification.Name(rawValue: "NSApplicationWillTerminateNotification"),
