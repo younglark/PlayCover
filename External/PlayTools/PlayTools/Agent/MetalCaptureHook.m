@@ -1,5 +1,6 @@
 #import "MetalCaptureHook.h"
 #import "MetalPerfHook.h"
+#import "MetalGPUTRaceCapture.h"
 
 @import Metal;
 @import QuartzCore;
@@ -340,6 +341,9 @@ static BOOL pt_encodeCopyIntoCommandBuffer(id<MTLCommandBuffer> commandBuffer,
     if (pt_shouldIgnoreAuxiliaryLayer(srcTex.width, srcTex.height)) { return NO; }
 
     pt_recordDrawableMetadata(drawable);
+    if ([MetalGPUTRaceCapture isCaptureActive]) {
+        return NO;
+    }
 
     BOOL wasSingleFrame = NO;
     if (!pt_shouldCaptureNow(&wasSingleFrame)) {
@@ -504,6 +508,10 @@ static void pt_attachDrawableBox(id commandBuffer, id<MTLDrawable> drawable) {
         }
     }
 
+    id<MTLDevice> cbDevice = [self conformsToProtocol:@protocol(MTLCommandBuffer)]
+        ? ((id<MTLCommandBuffer>)self).device
+        : nil;
+
     if ([self conformsToProtocol:@protocol(MTLCommandBuffer)]) {
         [MetalPerfHook onCommandBufferWillCommit:(id<MTLCommandBuffer>)self
                                 isPrimaryPresent:isPrimaryPresent
@@ -513,33 +521,46 @@ static void pt_attachDrawableBox(id commandBuffer, id<MTLDrawable> drawable) {
     }
 
     [self pt_commit];
+
+    if (isPrimaryPresent) {
+        [MetalGPUTRaceCapture onPrimaryFrameBoundaryWithDevice:cbDevice];
+    }
 }
 
-static void pt_captureDirectDrawableIfNeeded(id drawableObj) {
-    if (![drawableObj conformsToProtocol:@protocol(CAMetalDrawable)]) { return; }
+static BOOL pt_captureDirectDrawableIfNeeded(id drawableObj, id<MTLDevice> _Nullable __autoreleasing * _Nullable outDevice) {
+    if (![drawableObj conformsToProtocol:@protocol(CAMetalDrawable)]) { return NO; }
     id<CAMetalDrawable> drawable = (id<CAMetalDrawable>)drawableObj;
     pt_recordDrawableMetadata(drawable);
 
+    BOOL isNewPrimaryBoundary = NO;
+    id<MTLTexture> tex = drawable.texture;
+    id<MTLDevice> device = tex.device;
+    if (outDevice) {
+        *outDevice = device;
+    }
+
     if (!objc_getAssociatedObject(drawable, &kDrawablePerfCountedKey)) {
-        id<MTLTexture> tex = drawable.texture;
         if (tex && tex.width > 0 && tex.height > 0 && !pt_shouldIgnoreAuxiliaryLayer(tex.width, tex.height)) {
+            isNewPrimaryBoundary = YES;
             objc_setAssociatedObject(drawable, &kDrawablePerfCountedKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
             [MetalPerfHook onPrimaryFramePresentedWithWidth:tex.width
                                                       height:tex.height
                                                  pixelFormat:(NSUInteger)tex.pixelFormat
-                                                      device:tex.device];
+                                                      device:device];
         }
     }
 
     if (objc_getAssociatedObject(drawable, &kDrawableCapturedKey)) {
-        return;
+        return isNewPrimaryBoundary;
     }
     if (!atomic_load(&gRecordingActive) && !atomic_load(&gSingleFramePending)) {
-        return;
+        return isNewPrimaryBoundary;
+    }
+    if ([MetalGPUTRaceCapture isCaptureActive]) {
+        return isNewPrimaryBoundary;
     }
 
-    id<MTLDevice> device = drawable.texture.device;
-    if (!device) { return; }
+    if (!device) { return isNewPrimaryBoundary; }
 
     os_unfair_lock_lock(&gPoolLock);
     if (gFallbackQueueDevice != device || !gFallbackCaptureQueue) {
@@ -558,27 +579,41 @@ static void pt_captureDirectDrawableIfNeeded(id drawableObj) {
             [(NSObject *)cb pt_commit];
         }
     }
+    return isNewPrimaryBoundary;
 }
 
 - (void)pt_drawablePresent {
-    pt_captureDirectDrawableIfNeeded(self);
+    id<MTLDevice> dev = nil;
+    BOOL boundary = pt_captureDirectDrawableIfNeeded(self, &dev);
     [self pt_drawablePresent];
+    if (boundary) {
+        [MetalGPUTRaceCapture onPrimaryFrameBoundaryWithDevice:dev];
+    }
 }
 
 - (void)pt_drawablePresentAtTime:(CFTimeInterval)presentationTime {
-    pt_captureDirectDrawableIfNeeded(self);
+    id<MTLDevice> dev = nil;
+    BOOL boundary = pt_captureDirectDrawableIfNeeded(self, &dev);
     [self pt_drawablePresentAtTime:presentationTime];
+    if (boundary) {
+        [MetalGPUTRaceCapture onPrimaryFrameBoundaryWithDevice:dev];
+    }
 }
 
 - (void)pt_drawablePresentAfterMinimumDuration:(CFTimeInterval)duration {
-    pt_captureDirectDrawableIfNeeded(self);
+    id<MTLDevice> dev = nil;
+    BOOL boundary = pt_captureDirectDrawableIfNeeded(self, &dev);
     [self pt_drawablePresentAfterMinimumDuration:duration];
+    if (boundary) {
+        [MetalGPUTRaceCapture onPrimaryFrameBoundaryWithDevice:dev];
+    }
 }
 
 @end
 
 static void pt_installCommandBufferAndDrawableHooks(id<MTLDevice> device, id<CAMetalDrawable> sampleDrawable) {
     if (!device) { return; }
+    [MetalGPUTRaceCapture setPrimaryDevice:device];
 
     os_unfair_lock_lock(&gHookLock);
     if (!gHookedClasses) {

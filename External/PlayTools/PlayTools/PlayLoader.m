@@ -8,6 +8,7 @@
 #include <sys/sysctl.h>
 
 #import "PlayLoader.h"
+#import "MetalGPUTRaceCapture.h"
 #import <PlayTools/PlayTools-Swift.h>
 #import <sys/utsname.h>
 #import "NSObject+Swizzle.h"
@@ -364,6 +365,7 @@ DYLD_INTERPOSE(pt_usleep, usleep)
 @implementation PlayLoader
 
 static void __attribute__((constructor)) initialize(void) {
+    [MetalGPUTRaceCapture prepareEnvironmentBeforeMetalInit];
     [PlayCover launch];
     
     if (ue_status == 0) {

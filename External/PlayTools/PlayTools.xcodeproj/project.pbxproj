@@ -7,6 +7,8 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		A1B2C3D4E5F60718293A4B94 /* MetalGPUTRaceCapture.m in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F60718293A4B93 /* MetalGPUTRaceCapture.m */; };
+		A1B2C3D4E5F60718293A4B92 /* MetalGPUTRaceCapture.h in Headers */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F60718293A4B91 /* MetalGPUTRaceCapture.h */; settings = {ATTRIBUTES = (Public, ); }; };
 		A1B2C3D4E5F60718293A4B84 /* MetalPerfHook.m in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F60718293A4B83 /* MetalPerfHook.m */; };
 		A1B2C3D4E5F60718293A4B82 /* MetalPerfHook.h in Headers */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F60718293A4B81 /* MetalPerfHook.h */; settings = {ATTRIBUTES = (Public, ); }; };
 		A1B2C3D4E5F60718293A4B72 /* AgentServer.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F60718293A4B71 /* AgentServer.swift */; };
@@ -113,6 +115,8 @@
 /* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
+		A1B2C3D4E5F60718293A4B93 /* MetalGPUTRaceCapture.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = MetalGPUTRaceCapture.m; sourceTree = "<group>"; };
+		A1B2C3D4E5F60718293A4B91 /* MetalGPUTRaceCapture.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = MetalGPUTRaceCapture.h; sourceTree = "<group>"; };
 		A1B2C3D4E5F60718293A4B83 /* MetalPerfHook.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = MetalPerfHook.m; sourceTree = "<group>"; };
 		A1B2C3D4E5F60718293A4B81 /* MetalPerfHook.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = MetalPerfHook.h; sourceTree = "<group>"; };
 		A1B2C3D4E5F60718293A4B71 /* AgentServer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AgentServer.swift; sourceTree = "<group>"; };
@@ -462,6 +466,8 @@
 				A1B2C3D4E5F60718293A4B41 /* MetalCaptureHook.m */,
 				A1B2C3D4E5F60718293A4B81 /* MetalPerfHook.h */,
 				A1B2C3D4E5F60718293A4B83 /* MetalPerfHook.m */,
+				A1B2C3D4E5F60718293A4B91 /* MetalGPUTRaceCapture.h */,
+				A1B2C3D4E5F60718293A4B93 /* MetalGPUTRaceCapture.m */,
 				A1B2C3D4E5F60718293A4B61 /* ScreenRecorder.swift */,
 				A1B2C3D4E5F60718293A4B71 /* AgentServer.swift */,
 			);
@@ -611,6 +617,7 @@
 				AA719872287A81A000623C15 /* UITouch+Private.h in Headers */,
 				A1B2C3D4E5F60718293A4B32 /* MetalCaptureHook.h in Headers */,
 				A1B2C3D4E5F60718293A4B82 /* MetalPerfHook.h in Headers */,
+				A1B2C3D4E5F60718293A4B92 /* MetalGPUTRaceCapture.h in Headers */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -812,6 +819,7 @@
 				A1B2C3D4E5F60718293A4B22 /* TouchProbe.swift in Sources */,
 				A1B2C3D4E5F60718293A4B42 /* MetalCaptureHook.m in Sources */,
 				A1B2C3D4E5F60718293A4B84 /* MetalPerfHook.m in Sources */,
+				A1B2C3D4E5F60718293A4B94 /* MetalGPUTRaceCapture.m in Sources */,
 				A1B2C3D4E5F60718293A4B62 /* ScreenRecorder.swift in Sources */,
 				A1B2C3D4E5F60718293A4B72 /* AgentServer.swift in Sources */,
 				9562D1532AB484FD002C329D /* EventAdapter.swift in Sources */,

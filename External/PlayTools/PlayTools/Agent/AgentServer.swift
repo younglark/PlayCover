@@ -259,6 +259,8 @@ final class AgentServer {
         case 400: reason = "Bad Request"
         case 404: reason = "Not Found"
         case 409: reason = "Conflict"
+        case 412: reason = "Precondition Failed"
+        case 504: reason = "Gateway Timeout"
         default: reason = "Internal Server Error"
         }
 
@@ -297,6 +299,32 @@ final class AgentServer {
 
         case ("POST", "/v1/metrics/reset"):
             return (200, MetalPerfHook.resetMetrics())
+
+        case ("GET", "/v1/gputrace/status"):
+            return (200, MetalGPUTRaceCapture.statusDictionary())
+
+        case ("POST", "/v1/gputrace/capture"):
+            let frames = (body["frames"] as? Int) ?? Int(query["frames"] ?? "") ?? 1
+            let timeoutSec = (body["timeout"] as? Double)
+                ?? (body["timeout"] as? Int).map(Double.init)
+                ?? Double(query["timeout"] ?? "")
+                ?? 10.0
+            let res = MetalGPUTRaceCapture.captureFrames(UInt(max(1, frames)), timeoutSeconds: timeoutSec)
+            let ok = (res["ok"] as? Bool == true)
+            let errCode = res["error"] as? String ?? ""
+            let code: Int
+            if ok {
+                code = 200
+            } else if errCode == "gputrace_already_active" {
+                code = 409
+            } else if errCode == "gputrace_not_enabled" {
+                code = 412
+            } else if errCode == "gputrace_timeout" {
+                code = 504
+            } else {
+                code = 500
+            }
+            return (code, res)
 
         case ("POST", "/v1/screenshot"):
             let source = (body["source"] as? String) ?? query["source"] ?? "auto"

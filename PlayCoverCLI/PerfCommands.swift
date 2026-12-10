@@ -12,7 +12,7 @@ struct PerfCLIOptions {
     var last: String = "2m"
 }
 
-private enum ProcessRunner {
+enum ProcessRunner {
     struct Output {
         let exitCode: Int32
         let stdout: String

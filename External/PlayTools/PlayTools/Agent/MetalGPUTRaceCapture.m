@@ -1,0 +1,502 @@
+#import "MetalGPUTRaceCapture.h"
+#import "MetalPerfHook.h"
+
+@import QuartzCore;
+
+#import <os/lock.h>
+#import <pwd.h>
+#import <stdatomic.h>
+#import <stdlib.h>
+#import <string.h>
+#import <unistd.h>
+
+typedef NS_ENUM(int, PTGPUTRaceState) {
+    PTGPUTRaceStateIdle = 0,
+    PTGPUTRaceStateArmed = 1,
+    PTGPUTRaceStateCapturing = 2
+};
+
+static os_unfair_lock gGPUTRaceLock = OS_UNFAIR_LOCK_INIT;
+
+static atomic_int gGPUTRaceState = PTGPUTRaceStateIdle;
+static atomic_bool gGPUTRaceActive = false;
+static atomic_bool gGPUTRaceEnvPrepared = false;
+static atomic_bool gGPUTRaceEnvRequested = false;
+static atomic_bool gHUDLogEnvRequested = false;
+
+static id<MTLDevice> gPrimaryDevice = nil;
+static NSUInteger gTargetFrames = 1;
+static NSUInteger gCapturedFrames = 0;
+static NSURL *gOutputURL = nil;
+static dispatch_semaphore_t gCompletionSem = nil;
+static NSError *gCaptureError = nil;
+static CFTimeInterval gCaptureStartTS = 0.0;
+static CFTimeInterval gCaptureEndTS = 0.0;
+static NSString *gLastCapturePath = nil;
+
+static BOOL pt_envIsOne(const char *name) {
+    const char *val = getenv(name);
+    return (val != NULL && strcmp(val, "1") == 0);
+}
+
+static NSString *pt_realUserHome(void) {
+    struct passwd *pw = getpwuid(getuid());
+    if (pw && pw->pw_dir) {
+        NSString *path = [NSString stringWithUTF8String:pw->pw_dir];
+        if (path.length > 0) {
+            return path;
+        }
+    }
+    return NSHomeDirectory();
+}
+
+static NSString *pt_agentRootPath(void) {
+    return [pt_realUserHome() stringByAppendingPathComponent:@"Library/Containers/io.playcover.PlayCover/Agent"];
+}
+
+static NSString *pt_bundleIdentifierSafe(void) {
+    NSString *bid = [[NSBundle mainBundle] bundleIdentifier];
+    return bid.length > 0 ? bid : @"unknown";
+}
+
+static NSString *pt_flagFilePath(void) {
+    NSString *flagsDir = [pt_agentRootPath() stringByAppendingPathComponent:@"flags"];
+    return [flagsDir stringByAppendingPathComponent:[NSString stringWithFormat:@"%@.json", pt_bundleIdentifierSafe()]];
+}
+
+static NSString *pt_gputracesDirPath(void) {
+    NSString *dir = [pt_agentRootPath() stringByAppendingPathComponent:@"gputraces"];
+    return [dir stringByAppendingPathComponent:pt_bundleIdentifierSafe()];
+}
+
+static NSDictionary<NSString *, id> *pt_readFlagDictionary(void) {
+    NSString *path = pt_flagFilePath();
+    NSData *data = [NSData dataWithContentsOfFile:path];
+    if (!data || data.length == 0) {
+        return @{};
+    }
+    id parsed = [NSJSONSerialization JSONObjectWithData:data options:0 error:nil];
+    if ([parsed isKindOfClass:[NSDictionary class]]) {
+        return (NSDictionary<NSString *, id> *)parsed;
+    }
+    return @{};
+}
+
+static id<MTLDevice> _Nullable pt_ensureDevice(id<MTLDevice> _Nullable candidate) {
+    os_unfair_lock_lock(&gGPUTRaceLock);
+    if (candidate) {
+        gPrimaryDevice = candidate;
+    }
+    id<MTLDevice> dev = gPrimaryDevice;
+    os_unfair_lock_unlock(&gGPUTRaceLock);
+
+    if (!dev) {
+        dev = MTLCreateSystemDefaultDevice();
+        if (dev) {
+            os_unfair_lock_lock(&gGPUTRaceLock);
+            if (!gPrimaryDevice) {
+                gPrimaryDevice = dev;
+            }
+            dev = gPrimaryDevice;
+            os_unfair_lock_unlock(&gGPUTRaceLock);
+        }
+    }
+    return dev;
+}
+
+static double pt_gputraceRound2(double v) {
+    return ((double)((long long)(v * 100.0 + (v >= 0.0 ? 0.5 : -0.5)))) / 100.0;
+}
+
+static NSDictionary<NSString *, id> *pt_parseTraceMetadata(NSURL *traceURL) {
+    NSURL *metadataURL = [traceURL URLByAppendingPathComponent:@"metadata"];
+    NSData *data = [NSData dataWithContentsOfURL:metadataURL];
+    if (!data) {
+        return @{};
+    }
+    id plist = [NSPropertyListSerialization propertyListWithData:data
+                                                         options:NSPropertyListImmutable
+                                                          format:NULL
+                                                           error:nil];
+    if (![plist isKindOfClass:[NSDictionary class]]) {
+        return @{};
+    }
+    NSDictionary *raw = (NSDictionary *)plist;
+    NSMutableDictionary<NSString *, id> *summary = [NSMutableDictionary dictionary];
+
+    id uuid = raw[@"(uuid)"];
+    if ([uuid isKindOfClass:[NSString class]]) {
+        summary[@"uuid"] = uuid;
+    }
+    id frames = raw[@"DYCaptureEngine.captured_frames_count"];
+    if ([frames isKindOfClass:[NSNumber class]]) {
+        summary[@"capturedFramesCount"] = frames;
+    }
+    id api = raw[@"DYCaptureSession.graphics_api"];
+    if ([api isKindOfClass:[NSNumber class]]) {
+        summary[@"graphicsAPI"] = api;
+    }
+
+    NSMutableDictionary<NSString *, id> *unused = [NSMutableDictionary dictionary];
+    for (NSString *key in raw) {
+        if ([key hasPrefix:@"DYCaptureSession.unused"] && [raw[key] isKindOfClass:[NSNumber class]]) {
+            NSString *shortKey = [key substringFromIndex:@"DYCaptureSession.".length];
+            unused[shortKey] = raw[key];
+        }
+    }
+    summary[@"unusedResources"] = unused;
+    return summary;
+}
+
+static void pt_summarizeTraceDirectory(NSURL *traceURL,
+                                      uint64_t *outBytes,
+                                      NSArray<NSDictionary<NSString *, id> *> * __autoreleasing *outFiles) {
+    NSFileManager *fm = [NSFileManager defaultManager];
+    NSDirectoryEnumerator<NSURL *> *enumerator = [fm enumeratorAtURL:traceURL
+                                          includingPropertiesForKeys:@[NSURLIsRegularFileKey, NSURLFileSizeKey]
+                                                             options:0
+                                                        errorHandler:nil];
+    uint64_t totalBytes = 0;
+    NSMutableArray<NSDictionary<NSString *, id> *> *files = [NSMutableArray array];
+    NSString *basePath = traceURL.path;
+
+    for (NSURL *fileURL in enumerator) {
+        NSNumber *isRegular = nil;
+        [fileURL getResourceValue:&isRegular forKey:NSURLIsRegularFileKey error:nil];
+        if (![isRegular boolValue]) { continue; }
+
+        NSNumber *fileSize = nil;
+        [fileURL getResourceValue:&fileSize forKey:NSURLFileSizeKey error:nil];
+        uint64_t bytes = [fileSize unsignedLongLongValue];
+        totalBytes += bytes;
+
+        NSString *rel = fileURL.path;
+        if ([rel hasPrefix:basePath]) {
+            rel = [rel substringFromIndex:basePath.length];
+            if ([rel hasPrefix:@"/"]) {
+                rel = [rel substringFromIndex:1];
+            }
+        }
+        [files addObject:@{
+            @"name": rel ?: fileURL.lastPathComponent,
+            @"bytes": @(bytes)
+        }];
+    }
+
+    [files sortUsingComparator:^NSComparisonResult(NSDictionary *a, NSDictionary *b) {
+        return [b[@"bytes"] compare:a[@"bytes"]];
+    }];
+
+    *outBytes = totalBytes;
+    *outFiles = files;
+}
+
+static NSString *pt_stateName(PTGPUTRaceState state) {
+    switch (state) {
+    case PTGPUTRaceStateArmed:
+        return @"armed";
+    case PTGPUTRaceStateCapturing:
+        return @"capturing";
+    default:
+        return @"idle";
+    }
+}
+
+@implementation MetalGPUTRaceCapture
+
++ (void)prepareEnvironmentBeforeMetalInit {
+    bool expected = false;
+    if (!atomic_compare_exchange_strong(&gGPUTRaceEnvPrepared, &expected, true)) {
+        return;
+    }
+
+    NSDictionary<NSString *, id> *flags = pt_readFlagDictionary();
+    BOOL flagGPUTRace = [flags[@"gputraceEnabled"] boolValue];
+    BOOL envGPUTRace = pt_envIsOne("MTL_CAPTURE_ENABLED") ||
+                       pt_envIsOne("METAL_CAPTURE_ENABLED") ||
+                       pt_envIsOne("PLAYTOOLS_ENABLE_GPUTRACE");
+
+    if (flagGPUTRace || envGPUTRace) {
+        setenv("MTL_CAPTURE_ENABLED", "1", 1);
+        setenv("METAL_CAPTURE_ENABLED", "1", 1);
+        atomic_store(&gGPUTRaceEnvRequested, true);
+        NSLog(@"[PlayTools/GPUTRace] Enabled Metal capture layer before device init (flag=%d, env=%d)",
+              flagGPUTRace, envGPUTRace);
+    }
+
+    BOOL flagHUDLog = [flags[@"hudLogEnabled"] boolValue];
+    BOOL envHUDLog = pt_envIsOne("PLAYTOOLS_ENABLE_HUD_LOG") ||
+                     (pt_envIsOne("MTL_HUD_LOG_ENABLED") && pt_envIsOne("MTL_HUD_LOG_SHADER_ENABLED"));
+
+    if (flagHUDLog || envHUDLog) {
+        setenv("MTL_HUD_ENABLED", "1", 1);
+        setenv("MTL_HUD_LOG_ENABLED", "1", 1);
+        setenv("MTL_HUD_LOG_SHADER_ENABLED", "1", 1);
+        atomic_store(&gHUDLogEnvRequested, true);
+        NSLog(@"[PlayTools/GPUTRace] Enabled Metal HUD shader logging before device init");
+    }
+}
+
++ (void)setPrimaryDevice:(nullable id<MTLDevice>)device {
+    if (!device) { return; }
+    os_unfair_lock_lock(&gGPUTRaceLock);
+    gPrimaryDevice = device;
+    os_unfair_lock_unlock(&gGPUTRaceLock);
+}
+
++ (BOOL)isCaptureActive {
+    return atomic_load(&gGPUTRaceActive);
+}
+
++ (void)onPrimaryFrameBoundaryWithDevice:(nullable id<MTLDevice>)device {
+    int currentState = atomic_load(&gGPUTRaceState);
+    if (currentState == PTGPUTRaceStateIdle) {
+        return;
+    }
+
+    if (currentState == PTGPUTRaceStateArmed) {
+        id<MTLDevice> captureDevice = nil;
+        NSURL *outputURL = nil;
+        dispatch_semaphore_t semToFail = nil;
+
+        os_unfair_lock_lock(&gGPUTRaceLock);
+        if (atomic_load(&gGPUTRaceState) == PTGPUTRaceStateArmed) {
+            if (device) {
+                gPrimaryDevice = device;
+            }
+            captureDevice = gPrimaryDevice;
+            outputURL = gOutputURL;
+            gCapturedFrames = 0;
+            gCaptureStartTS = CACurrentMediaTime();
+            atomic_store(&gGPUTRaceState, PTGPUTRaceStateCapturing);
+            atomic_store(&gGPUTRaceActive, true);
+        }
+        os_unfair_lock_unlock(&gGPUTRaceLock);
+
+        if (!outputURL) {
+            return;
+        }
+        if (!captureDevice) {
+            captureDevice = pt_ensureDevice(nil);
+        }
+
+        MTLCaptureDescriptor *desc = [[MTLCaptureDescriptor alloc] init];
+        desc.captureObject = captureDevice;
+        desc.destination = MTLCaptureDestinationGPUTraceDocument;
+        desc.outputURL = outputURL;
+
+        NSError *startErr = nil;
+        BOOL started = [[MTLCaptureManager sharedCaptureManager] startCaptureWithDescriptor:desc error:&startErr];
+        if (!started) {
+            os_unfair_lock_lock(&gGPUTRaceLock);
+            gCaptureError = startErr ?: [NSError errorWithDomain:@"io.playcover.gputrace"
+                                                            code:-1
+                                                        userInfo:@{NSLocalizedDescriptionKey: @"startCaptureWithDescriptor failed"}];
+            atomic_store(&gGPUTRaceState, PTGPUTRaceStateIdle);
+            atomic_store(&gGPUTRaceActive, false);
+            semToFail = gCompletionSem;
+            gCompletionSem = nil;
+            os_unfair_lock_unlock(&gGPUTRaceLock);
+
+            if (semToFail) {
+                dispatch_semaphore_signal(semToFail);
+            }
+        }
+        return;
+    }
+
+    if (currentState == PTGPUTRaceStateCapturing) {
+        BOOL shouldStop = NO;
+        NSURL *completedURL = nil;
+
+        os_unfair_lock_lock(&gGPUTRaceLock);
+        if (atomic_load(&gGPUTRaceState) == PTGPUTRaceStateCapturing) {
+            gCapturedFrames += 1;
+            if (gCapturedFrames >= gTargetFrames) {
+                shouldStop = YES;
+                completedURL = gOutputURL;
+            }
+        }
+        os_unfair_lock_unlock(&gGPUTRaceLock);
+
+        if (!shouldStop) {
+            return;
+        }
+
+        [[MTLCaptureManager sharedCaptureManager] stopCapture];
+
+        dispatch_semaphore_t semToSignal = nil;
+        os_unfair_lock_lock(&gGPUTRaceLock);
+        gCaptureEndTS = CACurrentMediaTime();
+        if (completedURL) {
+            gLastCapturePath = completedURL.path;
+        }
+        atomic_store(&gGPUTRaceState, PTGPUTRaceStateIdle);
+        atomic_store(&gGPUTRaceActive, false);
+        semToSignal = gCompletionSem;
+        gCompletionSem = nil;
+        os_unfair_lock_unlock(&gGPUTRaceLock);
+
+        if (semToSignal) {
+            dispatch_semaphore_signal(semToSignal);
+        }
+    }
+}
+
++ (NSDictionary<NSString *, id> *)statusDictionary {
+    id<MTLDevice> dev = pt_ensureDevice(nil);
+    MTLCaptureManager *mgr = [MTLCaptureManager sharedCaptureManager];
+    BOOL supported = [mgr supportsDestination:MTLCaptureDestinationGPUTraceDocument];
+
+    os_unfair_lock_lock(&gGPUTRaceLock);
+    PTGPUTRaceState state = (PTGPUTRaceState)atomic_load(&gGPUTRaceState);
+    NSString *lastPath = gLastCapturePath ?: @"";
+    os_unfair_lock_unlock(&gGPUTRaceLock);
+
+    return @{
+        @"ok": @YES,
+        @"supported": @(supported),
+        @"capturing": @(mgr.isCapturing || state != PTGPUTRaceStateIdle),
+        @"state": pt_stateName(state),
+        @"envRequested": @(atomic_load(&gGPUTRaceEnvRequested)),
+        @"hudLogEnvRequested": @(atomic_load(&gHUDLogEnvRequested)),
+        @"mtlCaptureEnabled": @(pt_envIsOne("MTL_CAPTURE_ENABLED") || pt_envIsOne("METAL_CAPTURE_ENABLED")),
+        @"deviceClass": dev ? NSStringFromClass([dev class]) : @"none",
+        @"deviceName": dev.name ?: @"unknown",
+        @"lastCapturePath": lastPath,
+        @"flagFilePath": pt_flagFilePath()
+    };
+}
+
++ (NSDictionary<NSString *, id> *)captureFrames:(NSUInteger)frameCount
+                                 timeoutSeconds:(double)timeoutSeconds {
+    NSUInteger clampedFrames = MAX((NSUInteger)1, MIN((NSUInteger)5, frameCount));
+    double clampedTimeout = (timeoutSeconds > 0.0) ? MIN(60.0, MAX(1.0, timeoutSeconds)) : 10.0;
+
+    id<MTLDevice> dev = pt_ensureDevice(nil);
+    MTLCaptureManager *mgr = [MTLCaptureManager sharedCaptureManager];
+    if (![mgr supportsDestination:MTLCaptureDestinationGPUTraceDocument]) {
+        return @{
+            @"ok": @NO,
+            @"error": @"gputrace_not_enabled",
+            @"supported": @NO,
+            @"deviceClass": dev ? NSStringFromClass([dev class]) : @"none",
+            @"flagFilePath": pt_flagFilePath(),
+            @"message": @"Metal GPU capture layer is not active in this process. Launch via 'playcover-ctl gputrace launch --relaunch' or run 'playcover-ctl gputrace enable' before starting the app."
+        };
+    }
+
+    NSString *dirPath = pt_gputracesDirPath();
+    NSFileManager *fm = [NSFileManager defaultManager];
+    NSError *dirErr = nil;
+    if (![fm createDirectoryAtPath:dirPath withIntermediateDirectories:YES attributes:nil error:&dirErr]) {
+        return @{
+            @"ok": @NO,
+            @"error": @"output_dir_failed",
+            @"message": dirErr.localizedDescription ?: @"Failed to create gputraces directory"
+        };
+    }
+
+    NSDateFormatter *df = [[NSDateFormatter alloc] init];
+    df.locale = [NSLocale localeWithLocaleIdentifier:@"en_US_POSIX"];
+    df.dateFormat = @"yyyyMMdd-HHmmss-SSS";
+    NSString *fileName = [NSString stringWithFormat:@"%@_%luf.gputrace",
+                          [df stringFromDate:[NSDate date]],
+                          (unsigned long)clampedFrames];
+    NSURL *outputURL = [NSURL fileURLWithPath:[dirPath stringByAppendingPathComponent:fileName]];
+    [fm removeItemAtURL:outputURL error:nil];
+
+    dispatch_semaphore_t sem = dispatch_semaphore_create(0);
+
+    os_unfair_lock_lock(&gGPUTRaceLock);
+    if (atomic_load(&gGPUTRaceState) != PTGPUTRaceStateIdle || mgr.isCapturing) {
+        os_unfair_lock_unlock(&gGPUTRaceLock);
+        return @{
+            @"ok": @NO,
+            @"error": @"gputrace_already_active",
+            @"message": @"A .gputrace capture is already in progress."
+        };
+    }
+    gTargetFrames = clampedFrames;
+    gCapturedFrames = 0;
+    gOutputURL = outputURL;
+    gCompletionSem = sem;
+    gCaptureError = nil;
+    gCaptureStartTS = 0.0;
+    gCaptureEndTS = 0.0;
+    atomic_store(&gGPUTRaceActive, false);
+    atomic_store(&gGPUTRaceState, PTGPUTRaceStateArmed);
+    os_unfair_lock_unlock(&gGPUTRaceLock);
+
+    dispatch_time_t deadline = dispatch_time(DISPATCH_TIME_NOW, (int64_t)(clampedTimeout * NSEC_PER_SEC));
+    long waitRes = dispatch_semaphore_wait(sem, deadline);
+    if (waitRes != 0) {
+        BOOL needStop = NO;
+        os_unfair_lock_lock(&gGPUTRaceLock);
+        int stateOnTimeout = atomic_load(&gGPUTRaceState);
+        if (stateOnTimeout == PTGPUTRaceStateCapturing) {
+            needStop = YES;
+        }
+        atomic_store(&gGPUTRaceState, PTGPUTRaceStateIdle);
+        atomic_store(&gGPUTRaceActive, false);
+        gCompletionSem = nil;
+        os_unfair_lock_unlock(&gGPUTRaceLock);
+
+        if (needStop) {
+            [mgr stopCapture];
+        }
+        [fm removeItemAtURL:outputURL error:nil];
+
+        return @{
+            @"ok": @NO,
+            @"error": @"gputrace_timeout",
+            @"message": [NSString stringWithFormat:@"Timed out after %.1fs waiting for %lu frame boundary(s).",
+                         clampedTimeout, (unsigned long)clampedFrames]
+        };
+    }
+
+    os_unfair_lock_lock(&gGPUTRaceLock);
+    NSError *err = gCaptureError;
+    NSUInteger capturedFrames = gCapturedFrames;
+    CFTimeInterval durationSec = (gCaptureEndTS > gCaptureStartTS && gCaptureStartTS > 0.0)
+        ? (gCaptureEndTS - gCaptureStartTS)
+        : 0.0;
+    os_unfair_lock_unlock(&gGPUTRaceLock);
+
+    if (err) {
+        [fm removeItemAtURL:outputURL error:nil];
+        return @{
+            @"ok": @NO,
+            @"error": @"gputrace_failed",
+            @"message": err.localizedDescription ?: @"Metal capture failed."
+        };
+    }
+
+    uint64_t totalBytes = 0;
+    NSArray<NSDictionary<NSString *, id> *> *files = @[];
+    pt_summarizeTraceDirectory(outputURL, &totalBytes, &files);
+    NSDictionary<NSString *, id> *metadata = pt_parseTraceMetadata(outputURL);
+
+    NSDictionary<NSString *, id> *perfSnapshot = [MetalPerfHook metricsSnapshotWithWindowSeconds:0.0];
+    NSDictionary<NSString *, id> *rendering = perfSnapshot[@"rendering"];
+    NSDictionary<NSString *, id> *latestFrame = [rendering isKindOfClass:[NSDictionary class]]
+        ? (rendering[@"latest"] ?: @{})
+        : @{};
+    NSDictionary<NSString *, id> *resolution = perfSnapshot[@"resolution"] ?: @{};
+
+    return @{
+        @"ok": @YES,
+        @"path": outputURL.path,
+        @"frames": @(capturedFrames),
+        @"durationMs": @(pt_gputraceRound2(durationSec * 1000.0)),
+        @"sizeBytes": @(totalBytes),
+        @"sizeMB": @(pt_gputraceRound2((double)totalBytes / (1024.0 * 1024.0))),
+        @"fileCount": @(files.count),
+        @"files": files,
+        @"metadata": metadata,
+        @"resolution": resolution,
+        @"renderingLatest": latestFrame
+    };
+}
+
+@end

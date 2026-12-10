@@ -14,10 +14,17 @@ private struct CLIOptions {
     var leaks = false
     var top: Int = 15
     var last: String = "2m"
+    var frames: Int = 1
+    var timeout: Double?
+    var appPath: String?
+    var hudLog = false
+    var relaunch = false
+    var openResult = false
+    var positional: [String] = []
 }
 
 private enum CommandParser {
-    static let version = "0.2.0"
+    static let version = "0.3.0"
 
     static func printHelp() {
         let text = """
@@ -35,6 +42,11 @@ private enum CommandParser {
           playcover-ctl perf mem [--bundle-id <id>] [--pid <pid>] [--leaks] [--top <n>]
           playcover-ctl perf cpu [--bundle-id <id>] [--pid <pid>] [--duration 3] [--top <n>]
           playcover-ctl perf shaders [--bundle-id <id>] [--pid <pid>] [--last 2m]
+          playcover-ctl gputrace status [--bundle-id <id>] [--pid <pid>]
+          playcover-ctl gputrace enable|disable [--bundle-id <id>] [--hud-log]
+          playcover-ctl gputrace launch [--bundle-id <id>] [--app <path>] [--hud-log] [--relaunch] [--timeout 15]
+          playcover-ctl gputrace [capture] [--bundle-id <id>] [--pid <pid>] [--frames 1] [--timeout 10] [-o <path.gputrace>] [--open]
+          playcover-ctl gputrace inspect <path.gputrace>
           playcover-ctl --help | --version
         """
         FileHandle.standardOutput.write(Data((text + "\n").utf8))
@@ -103,11 +115,34 @@ private enum CommandParser {
                 opts.top = parsed
             case "--last":
                 opts.last = nextValue(for: arg)
+            case "--frames":
+                let raw = nextValue(for: arg)
+                guard let parsed = Int(raw), (1...5).contains(parsed) else {
+                    CLIOutput.fail(code: "invalid_arguments", message: "Invalid --frames (expected 1..5): \(raw)")
+                }
+                opts.frames = parsed
+            case "--timeout":
+                let raw = nextValue(for: arg)
+                guard let parsed = Double(raw), parsed > 0 else {
+                    CLIOutput.fail(code: "invalid_arguments", message: "Invalid --timeout: \(raw)")
+                }
+                opts.timeout = parsed
+            case "--app":
+                opts.appPath = nextValue(for: arg)
+            case "--hud-log":
+                opts.hudLog = true
+            case "--relaunch":
+                opts.relaunch = true
+            case "--open":
+                opts.openResult = true
             case "-h", "--help":
                 printHelp()
                 exit(0)
             default:
-                CLIOutput.fail(code: "invalid_arguments", message: "Unknown option: \(arg)")
+                if arg.hasPrefix("-") {
+                    CLIOutput.fail(code: "invalid_arguments", message: "Unknown option: \(arg)")
+                }
+                opts.positional.append(arg)
             }
             index += 1
         }
@@ -401,6 +436,46 @@ case "perf":
         PerfCommands.runShaders(perfOpts)
     default:
         CLIOutput.fail(code: "invalid_arguments", message: "Unknown perf subcommand: \(sub)")
+    }
+case "gputrace":
+    let subArgs = Array(args.dropFirst())
+    let sub: String
+    let flagArgs: [String]
+    if let first = subArgs.first, !first.hasPrefix("-") {
+        sub = first
+        flagArgs = Array(subArgs.dropFirst())
+    } else {
+        sub = "capture"
+        flagArgs = subArgs
+    }
+    let opts = CommandParser.parseFlags(flagArgs)
+    let gpOpts = GPUTRaceCLIOptions(
+        bundleId: opts.bundleId,
+        pid: opts.pid,
+        outputPath: opts.outputPath,
+        appPath: opts.appPath,
+        frames: opts.frames,
+        timeout: opts.timeout,
+        hudLog: opts.hudLog,
+        relaunch: opts.relaunch,
+        openResult: opts.openResult,
+        inspectPath: opts.positional.first
+    )
+    switch sub {
+    case "status":
+        GPUTRaceCommands.runStatus(gpOpts)
+    case "enable":
+        GPUTRaceCommands.runSetFlag(gpOpts, enabled: true)
+    case "disable":
+        GPUTRaceCommands.runSetFlag(gpOpts, enabled: false)
+    case "launch":
+        GPUTRaceCommands.runLaunch(gpOpts)
+    case "capture":
+        GPUTRaceCommands.runCapture(gpOpts)
+    case "inspect":
+        GPUTRaceCommands.runInspect(gpOpts)
+    default:
+        CLIOutput.fail(code: "invalid_arguments", message: "Unknown gputrace subcommand: \(sub)")
     }
 default:
     CLIOutput.fail(code: "invalid_arguments", message: "Unknown command: \(command)")
