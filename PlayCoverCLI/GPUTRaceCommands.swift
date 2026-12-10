@@ -12,6 +12,7 @@ struct GPUTRaceCLIOptions {
     var relaunch = false
     var openResult = false
     var inspectPath: String?
+    var top: Int = 25
 }
 
 enum GPUTRaceCommands {
@@ -237,8 +238,13 @@ enum GPUTRaceCommands {
                     }
                 }
                 if opts.openResult {
-                    _ = ProcessRunner.run(executable: "/usr/bin/open", arguments: [finalPath], timeout: 5.0)
-                    payload["openedInXcode"] = true
+                    let openOut = ProcessRunner.run(executable: "/usr/bin/open", arguments: [finalPath], timeout: 5.0)
+                    payload["openedInXcode"] = (!openOut.timedOut && openOut.exitCode == 0)
+                    if openOut.timedOut || openOut.exitCode != 0 {
+                        payload["openError"] = openOut.timedOut
+                            ? "open timed out"
+                            : openOut.stderr.trimmingCharacters(in: .whitespacesAndNewlines)
+                    }
                 }
                 CLIOutput.printJSON(payload)
                 return
@@ -274,6 +280,8 @@ enum GPUTRaceCommands {
         var totalBytes: UInt64 = 0
         var captureStreamBytes: UInt64 = 0
         var storeBytes: UInt64 = 0
+        var textureFileCount = 0
+        var bufferFileCount = 0
         var deviceResourceFiles: [[String: Any]] = []
         var labelCandidates: [String] = []
         var seenLabels: Set<String> = []
@@ -300,6 +308,12 @@ enum GPUTRaceCommands {
                     "bytes": bytes
                 ])
 
+                if name.hasPrefix("MTLTexture-") {
+                    textureFileCount += 1
+                } else if name.hasPrefix("MTLBuffer-") {
+                    bufferFileCount += 1
+                }
+
                 if name == "capture" {
                     captureStreamBytes += bytes
                     collectDebugLabels(from: fileURL, seen: &seenLabels, output: &labelCandidates)
@@ -316,6 +330,8 @@ enum GPUTRaceCommands {
             ($0["bytes"] as? UInt64 ?? 0) > ($1["bytes"] as? UInt64 ?? 0)
         }
 
+        let topLimit = max(1, opts.top)
+        let topFiles = Array(files.prefix(topLimit))
         let totalMB = ((Double(totalBytes) / (1024.0 * 1024.0)) * 100.0).rounded() / 100.0
         CLIOutput.printJSON([
             "ok": true,
@@ -323,12 +339,15 @@ enum GPUTRaceCommands {
             "totalBytes": totalBytes,
             "totalMB": totalMB,
             "fileCount": files.count,
+            "textureFileCount": textureFileCount,
+            "bufferFileCount": bufferFileCount,
+            "filesTruncated": files.count > topFiles.count,
             "captureStreamBytes": captureStreamBytes,
             "storeBytes": storeBytes,
             "deviceResourceFiles": deviceResourceFiles,
             "metadata": metadata,
             "labelHints": labelCandidates,
-            "files": files
+            "topFiles": topFiles
         ])
     }
 

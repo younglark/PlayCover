@@ -13,8 +13,8 @@ public class PlayCover: NSObject {
 
     @objc static public func launch() {
         quitWhenClose()
-        MetalCaptureHook.install()
         MetalPerfHook.install()
+        MetalCaptureHook.install()
         AKInterface.initialize()
         AKInterface.shared?.setupScreenshotButton? {
             ScreenCaptureProbe.captureToClipboard()

@@ -620,12 +620,7 @@ enum PerfCommands {
             }
         }
 
-        let queryPath: String
-        if let window = opts.window, window > 0 {
-            queryPath = String(format: "/v1/metrics/render?window=%.3f", window)
-        } else {
-            queryPath = "/v1/metrics/render"
-        }
+        let queryPath = "/v1/metrics/render"
 
         let metricsResp: HTTPClient.Response
         switch HTTPClient.request(method: "GET", port: target.record.port, path: queryPath, timeout: 5.0) {

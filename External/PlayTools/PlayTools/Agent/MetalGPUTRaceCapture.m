@@ -13,7 +13,9 @@
 typedef NS_ENUM(int, PTGPUTRaceState) {
     PTGPUTRaceStateIdle = 0,
     PTGPUTRaceStateArmed = 1,
-    PTGPUTRaceStateCapturing = 2
+    PTGPUTRaceStateStarting = 2,
+    PTGPUTRaceStateCapturing = 3,
+    PTGPUTRaceStateStopping = 4
 };
 
 static os_unfair_lock gGPUTRaceLock = OS_UNFAIR_LOCK_INIT;
@@ -33,6 +35,7 @@ static NSError *gCaptureError = nil;
 static CFTimeInterval gCaptureStartTS = 0.0;
 static CFTimeInterval gCaptureEndTS = 0.0;
 static NSString *gLastCapturePath = nil;
+static BOOL gCancelRequested = NO;
 
 static BOOL pt_envIsOne(const char *name) {
     const char *val = getenv(name);
@@ -150,13 +153,18 @@ static NSDictionary<NSString *, id> *pt_parseTraceMetadata(NSURL *traceURL) {
 
 static void pt_summarizeTraceDirectory(NSURL *traceURL,
                                       uint64_t *outBytes,
-                                      NSArray<NSDictionary<NSString *, id> *> * __autoreleasing *outFiles) {
+                                      NSUInteger *outTotalFiles,
+                                      NSUInteger *outTextureFiles,
+                                      NSUInteger *outBufferFiles,
+                                      NSArray<NSDictionary<NSString *, id> *> * __autoreleasing *outTopFiles) {
     NSFileManager *fm = [NSFileManager defaultManager];
     NSDirectoryEnumerator<NSURL *> *enumerator = [fm enumeratorAtURL:traceURL
                                           includingPropertiesForKeys:@[NSURLIsRegularFileKey, NSURLFileSizeKey]
                                                              options:0
                                                         errorHandler:nil];
     uint64_t totalBytes = 0;
+    NSUInteger textureCount = 0;
+    NSUInteger bufferCount = 0;
     NSMutableArray<NSDictionary<NSString *, id> *> *files = [NSMutableArray array];
     NSString *basePath = traceURL.path;
 
@@ -170,6 +178,13 @@ static void pt_summarizeTraceDirectory(NSURL *traceURL,
         uint64_t bytes = [fileSize unsignedLongLongValue];
         totalBytes += bytes;
 
+        NSString *lastName = fileURL.lastPathComponent;
+        if ([lastName hasPrefix:@"MTLTexture-"]) {
+            textureCount += 1;
+        } else if ([lastName hasPrefix:@"MTLBuffer-"]) {
+            bufferCount += 1;
+        }
+
         NSString *rel = fileURL.path;
         if ([rel hasPrefix:basePath]) {
             rel = [rel substringFromIndex:basePath.length];
@@ -178,7 +193,7 @@ static void pt_summarizeTraceDirectory(NSURL *traceURL,
             }
         }
         [files addObject:@{
-            @"name": rel ?: fileURL.lastPathComponent,
+            @"name": rel ?: lastName,
             @"bytes": @(bytes)
         }];
     }
@@ -187,16 +202,28 @@ static void pt_summarizeTraceDirectory(NSURL *traceURL,
         return [b[@"bytes"] compare:a[@"bytes"]];
     }];
 
+    NSUInteger totalFiles = files.count;
+    NSArray<NSDictionary<NSString *, id> *> *topFiles = (totalFiles > 25)
+        ? [files subarrayWithRange:NSMakeRange(0, 25)]
+        : files;
+
     *outBytes = totalBytes;
-    *outFiles = files;
+    *outTotalFiles = totalFiles;
+    *outTextureFiles = textureCount;
+    *outBufferFiles = bufferCount;
+    *outTopFiles = topFiles;
 }
 
 static NSString *pt_stateName(PTGPUTRaceState state) {
     switch (state) {
     case PTGPUTRaceStateArmed:
         return @"armed";
+    case PTGPUTRaceStateStarting:
+        return @"starting";
     case PTGPUTRaceStateCapturing:
         return @"capturing";
+    case PTGPUTRaceStateStopping:
+        return @"stopping";
     default:
         return @"idle";
     }
@@ -249,15 +276,17 @@ static NSString *pt_stateName(PTGPUTRaceState state) {
 }
 
 + (void)onPrimaryFrameBoundaryWithDevice:(nullable id<MTLDevice>)device {
-    int currentState = atomic_load(&gGPUTRaceState);
-    if (currentState == PTGPUTRaceStateIdle) {
+    int fastState = atomic_load(&gGPUTRaceState);
+    if (fastState == PTGPUTRaceStateIdle ||
+        fastState == PTGPUTRaceStateStarting ||
+        fastState == PTGPUTRaceStateStopping) {
         return;
     }
 
-    if (currentState == PTGPUTRaceStateArmed) {
+    if (fastState == PTGPUTRaceStateArmed) {
         id<MTLDevice> captureDevice = nil;
         NSURL *outputURL = nil;
-        dispatch_semaphore_t semToFail = nil;
+        BOOL claimedStart = NO;
 
         os_unfair_lock_lock(&gGPUTRaceLock);
         if (atomic_load(&gGPUTRaceState) == PTGPUTRaceStateArmed) {
@@ -268,12 +297,14 @@ static NSString *pt_stateName(PTGPUTRaceState state) {
             outputURL = gOutputURL;
             gCapturedFrames = 0;
             gCaptureStartTS = CACurrentMediaTime();
-            atomic_store(&gGPUTRaceState, PTGPUTRaceStateCapturing);
+            gCancelRequested = NO;
+            atomic_store(&gGPUTRaceState, PTGPUTRaceStateStarting);
             atomic_store(&gGPUTRaceActive, true);
+            claimedStart = YES;
         }
         os_unfair_lock_unlock(&gGPUTRaceLock);
 
-        if (!outputURL) {
+        if (!claimedStart || !outputURL) {
             return;
         }
         if (!captureDevice) {
@@ -286,40 +317,69 @@ static NSString *pt_stateName(PTGPUTRaceState state) {
         desc.outputURL = outputURL;
 
         NSError *startErr = nil;
-        BOOL started = [[MTLCaptureManager sharedCaptureManager] startCaptureWithDescriptor:desc error:&startErr];
+        MTLCaptureManager *mgr = [MTLCaptureManager sharedCaptureManager];
+        BOOL started = [mgr startCaptureWithDescriptor:desc error:&startErr];
+
+        BOOL cancelledAfterStart = NO;
+        dispatch_semaphore_t semToSignal = nil;
+        os_unfair_lock_lock(&gGPUTRaceLock);
         if (!started) {
-            os_unfair_lock_lock(&gGPUTRaceLock);
             gCaptureError = startErr ?: [NSError errorWithDomain:@"io.playcover.gputrace"
                                                             code:-1
                                                         userInfo:@{NSLocalizedDescriptionKey: @"startCaptureWithDescriptor failed"}];
+            gCancelRequested = NO;
             atomic_store(&gGPUTRaceState, PTGPUTRaceStateIdle);
             atomic_store(&gGPUTRaceActive, false);
-            semToFail = gCompletionSem;
+            semToSignal = gCompletionSem;
             gCompletionSem = nil;
-            os_unfair_lock_unlock(&gGPUTRaceLock);
+        } else if (gCancelRequested) {
+            cancelledAfterStart = YES;
+            gCancelRequested = NO;
+            atomic_store(&gGPUTRaceState, PTGPUTRaceStateStopping);
+            semToSignal = gCompletionSem;
+            gCompletionSem = nil;
+        } else {
+            atomic_store(&gGPUTRaceState, PTGPUTRaceStateCapturing);
+        }
+        os_unfair_lock_unlock(&gGPUTRaceLock);
 
-            if (semToFail) {
-                dispatch_semaphore_signal(semToFail);
+        if (!started) {
+            if (semToSignal) {
+                dispatch_semaphore_signal(semToSignal);
+            }
+            return;
+        }
+
+        if (cancelledAfterStart) {
+            [mgr stopCapture];
+            os_unfair_lock_lock(&gGPUTRaceLock);
+            atomic_store(&gGPUTRaceState, PTGPUTRaceStateIdle);
+            atomic_store(&gGPUTRaceActive, false);
+            os_unfair_lock_unlock(&gGPUTRaceLock);
+            [[NSFileManager defaultManager] removeItemAtURL:outputURL error:nil];
+            if (semToSignal) {
+                dispatch_semaphore_signal(semToSignal);
             }
         }
         return;
     }
 
-    if (currentState == PTGPUTRaceStateCapturing) {
-        BOOL shouldStop = NO;
+    if (fastState == PTGPUTRaceStateCapturing) {
+        BOOL claimedStop = NO;
         NSURL *completedURL = nil;
 
         os_unfair_lock_lock(&gGPUTRaceLock);
         if (atomic_load(&gGPUTRaceState) == PTGPUTRaceStateCapturing) {
             gCapturedFrames += 1;
             if (gCapturedFrames >= gTargetFrames) {
-                shouldStop = YES;
+                claimedStop = YES;
                 completedURL = gOutputURL;
+                atomic_store(&gGPUTRaceState, PTGPUTRaceStateStopping);
             }
         }
         os_unfair_lock_unlock(&gGPUTRaceLock);
 
-        if (!shouldStop) {
+        if (!claimedStop) {
             return;
         }
 
@@ -424,6 +484,7 @@ static NSString *pt_stateName(PTGPUTRaceState state) {
     gCaptureError = nil;
     gCaptureStartTS = 0.0;
     gCaptureEndTS = 0.0;
+    gCancelRequested = NO;
     atomic_store(&gGPUTRaceActive, false);
     atomic_store(&gGPUTRaceState, PTGPUTRaceStateArmed);
     os_unfair_lock_unlock(&gGPUTRaceLock);
@@ -432,20 +493,34 @@ static NSString *pt_stateName(PTGPUTRaceState state) {
     long waitRes = dispatch_semaphore_wait(sem, deadline);
     if (waitRes != 0) {
         BOOL needStop = NO;
+        BOOL canRemovePartial = NO;
         os_unfair_lock_lock(&gGPUTRaceLock);
         int stateOnTimeout = atomic_load(&gGPUTRaceState);
-        if (stateOnTimeout == PTGPUTRaceStateCapturing) {
-            needStop = YES;
-        }
-        atomic_store(&gGPUTRaceState, PTGPUTRaceStateIdle);
-        atomic_store(&gGPUTRaceActive, false);
         gCompletionSem = nil;
+        if (stateOnTimeout == PTGPUTRaceStateArmed) {
+            atomic_store(&gGPUTRaceState, PTGPUTRaceStateIdle);
+            atomic_store(&gGPUTRaceActive, false);
+            canRemovePartial = YES;
+        } else if (stateOnTimeout == PTGPUTRaceStateStarting) {
+            gCancelRequested = YES;
+        } else if (stateOnTimeout == PTGPUTRaceStateCapturing) {
+            needStop = YES;
+            atomic_store(&gGPUTRaceState, PTGPUTRaceStateStopping);
+        }
+        // If PTGPUTRaceStateStopping, frame-boundary thread owns stopCapture & file flush.
         os_unfair_lock_unlock(&gGPUTRaceLock);
 
         if (needStop) {
             [mgr stopCapture];
+            os_unfair_lock_lock(&gGPUTRaceLock);
+            atomic_store(&gGPUTRaceState, PTGPUTRaceStateIdle);
+            atomic_store(&gGPUTRaceActive, false);
+            os_unfair_lock_unlock(&gGPUTRaceLock);
+            canRemovePartial = YES;
         }
-        [fm removeItemAtURL:outputURL error:nil];
+        if (canRemovePartial) {
+            [fm removeItemAtURL:outputURL error:nil];
+        }
 
         return @{
             @"ok": @NO,
@@ -473,8 +548,11 @@ static NSString *pt_stateName(PTGPUTRaceState state) {
     }
 
     uint64_t totalBytes = 0;
-    NSArray<NSDictionary<NSString *, id> *> *files = @[];
-    pt_summarizeTraceDirectory(outputURL, &totalBytes, &files);
+    NSUInteger totalFiles = 0;
+    NSUInteger textureFiles = 0;
+    NSUInteger bufferFiles = 0;
+    NSArray<NSDictionary<NSString *, id> *> *topFiles = @[];
+    pt_summarizeTraceDirectory(outputURL, &totalBytes, &totalFiles, &textureFiles, &bufferFiles, &topFiles);
     NSDictionary<NSString *, id> *metadata = pt_parseTraceMetadata(outputURL);
 
     NSDictionary<NSString *, id> *perfSnapshot = [MetalPerfHook metricsSnapshotWithWindowSeconds:0.0];
@@ -491,8 +569,11 @@ static NSString *pt_stateName(PTGPUTRaceState state) {
         @"durationMs": @(pt_gputraceRound2(durationSec * 1000.0)),
         @"sizeBytes": @(totalBytes),
         @"sizeMB": @(pt_gputraceRound2((double)totalBytes / (1024.0 * 1024.0))),
-        @"fileCount": @(files.count),
-        @"files": files,
+        @"fileCount": @(totalFiles),
+        @"textureFileCount": @(textureFiles),
+        @"bufferFileCount": @(bufferFiles),
+        @"filesTruncated": @(totalFiles > topFiles.count),
+        @"topFiles": topFiles,
         @"metadata": metadata,
         @"resolution": resolution,
         @"renderingLatest": latestFrame

@@ -17,6 +17,7 @@ typedef struct {
     uintptr_t lastPSO;
     uint32_t drawsInPass;
     uint8_t active;
+    uint8_t isParallelChild;
 } PTActiveEncoderSlot;
 
 typedef struct {
@@ -125,12 +126,13 @@ static PTActiveEncoderSlot * _Nullable pt_findActiveEncoderSlotLocked(uintptr_t 
     return NULL;
 }
 
-static PTActiveEncoderSlot *pt_allocActiveEncoderSlotLocked(uintptr_t ptr) {
+static PTActiveEncoderSlot *pt_allocActiveEncoderSlotLocked(uintptr_t ptr, BOOL isParallelChild) {
     PTActiveEncoderSlot *existing = pt_findActiveEncoderSlotLocked(ptr);
     if (existing) {
         existing->lastPSO = 0;
         existing->drawsInPass = 0;
         existing->active = 1;
+        existing->isParallelChild = isParallelChild ? 1 : 0;
         return existing;
     }
     for (int i = 0; i < PT_PERF_MAX_ACTIVE_ENCODERS; i++) {
@@ -139,6 +141,7 @@ static PTActiveEncoderSlot *pt_allocActiveEncoderSlotLocked(uintptr_t ptr) {
             gActiveEncoders[i].lastPSO = 0;
             gActiveEncoders[i].drawsInPass = 0;
             gActiveEncoders[i].active = 1;
+            gActiveEncoders[i].isParallelChild = isParallelChild ? 1 : 0;
             return &gActiveEncoders[i];
         }
     }
@@ -147,6 +150,7 @@ static PTActiveEncoderSlot *pt_allocActiveEncoderSlotLocked(uintptr_t ptr) {
     gActiveEncoders[0].lastPSO = 0;
     gActiveEncoders[0].drawsInPass = 0;
     gActiveEncoders[0].active = 1;
+    gActiveEncoders[0].isParallelChild = isParallelChild ? 1 : 0;
     return &gActiveEncoders[0];
 }
 
@@ -286,14 +290,18 @@ static void pt_finalizeCurrentFrameLocked(CFTimeInterval now,
 - (nullable id<MTLRenderCommandEncoder>)pt_perf_renderCommandEncoderWithDescriptor:(MTLRenderPassDescriptor *)descriptor {
     BOOL outer = (gEncoderCreateDepth == 0);
     gEncoderCreateDepth += 1;
-    id<MTLRenderCommandEncoder> encoder = [self pt_perf_renderCommandEncoderWithDescriptor:descriptor];
-    gEncoderCreateDepth -= 1;
+    id<MTLRenderCommandEncoder> encoder = nil;
+    @try {
+        encoder = [self pt_perf_renderCommandEncoderWithDescriptor:descriptor];
+    } @finally {
+        gEncoderCreateDepth -= 1;
+    }
 
     if (outer && encoder && !gPerfSuppressed && atomic_load(&gPerfEnabled)) {
         pt_installRenderEncoderHooksIfNeeded([encoder class]);
         os_unfair_lock_lock(&gPerfLock);
         gAccum.renderPasses += 1;
-        pt_allocActiveEncoderSlotLocked((uintptr_t)encoder);
+        pt_allocActiveEncoderSlotLocked((uintptr_t)encoder, NO);
         os_unfair_lock_unlock(&gPerfLock);
     }
     return encoder;
@@ -302,8 +310,12 @@ static void pt_finalizeCurrentFrameLocked(CFTimeInterval now,
 - (nullable id<MTLParallelRenderCommandEncoder>)pt_perf_parallelRenderCommandEncoderWithDescriptor:(MTLRenderPassDescriptor *)descriptor {
     BOOL outer = (gEncoderCreateDepth == 0);
     gEncoderCreateDepth += 1;
-    id<MTLParallelRenderCommandEncoder> parallel = [self pt_perf_parallelRenderCommandEncoderWithDescriptor:descriptor];
-    gEncoderCreateDepth -= 1;
+    id<MTLParallelRenderCommandEncoder> parallel = nil;
+    @try {
+        parallel = [self pt_perf_parallelRenderCommandEncoderWithDescriptor:descriptor];
+    } @finally {
+        gEncoderCreateDepth -= 1;
+    }
 
     if (outer && parallel && !gPerfSuppressed && atomic_load(&gPerfEnabled)) {
         pt_installParallelEncoderHooksIfNeeded([parallel class]);
@@ -317,13 +329,17 @@ static void pt_finalizeCurrentFrameLocked(CFTimeInterval now,
 - (nullable id<MTLRenderCommandEncoder>)pt_perf_parallelRenderCommandEncoder {
     BOOL outer = (gEncoderCreateDepth == 0);
     gEncoderCreateDepth += 1;
-    id<MTLRenderCommandEncoder> encoder = [self pt_perf_parallelRenderCommandEncoder];
-    gEncoderCreateDepth -= 1;
+    id<MTLRenderCommandEncoder> encoder = nil;
+    @try {
+        encoder = [self pt_perf_parallelRenderCommandEncoder];
+    } @finally {
+        gEncoderCreateDepth -= 1;
+    }
 
     if (outer && encoder && !gPerfSuppressed && atomic_load(&gPerfEnabled)) {
         pt_installRenderEncoderHooksIfNeeded([encoder class]);
         os_unfair_lock_lock(&gPerfLock);
-        pt_allocActiveEncoderSlotLocked((uintptr_t)encoder);
+        pt_allocActiveEncoderSlotLocked((uintptr_t)encoder, YES);
         os_unfair_lock_unlock(&gPerfLock);
     }
     return encoder;
@@ -332,8 +348,12 @@ static void pt_finalizeCurrentFrameLocked(CFTimeInterval now,
 - (nullable id<MTLComputeCommandEncoder>)pt_perf_computeCommandEncoder {
     BOOL outer = (gEncoderCreateDepth == 0);
     gEncoderCreateDepth += 1;
-    id<MTLComputeCommandEncoder> encoder = [self pt_perf_computeCommandEncoder];
-    gEncoderCreateDepth -= 1;
+    id<MTLComputeCommandEncoder> encoder = nil;
+    @try {
+        encoder = [self pt_perf_computeCommandEncoder];
+    } @finally {
+        gEncoderCreateDepth -= 1;
+    }
 
     if (outer && encoder && !gPerfSuppressed && atomic_load(&gPerfEnabled)) {
         pt_installComputeEncoderHooksIfNeeded([encoder class]);
@@ -347,8 +367,12 @@ static void pt_finalizeCurrentFrameLocked(CFTimeInterval now,
 - (nullable id<MTLComputeCommandEncoder>)pt_perf_computeCommandEncoderWithDescriptor:(MTLComputePassDescriptor *)descriptor {
     BOOL outer = (gEncoderCreateDepth == 0);
     gEncoderCreateDepth += 1;
-    id<MTLComputeCommandEncoder> encoder = [self pt_perf_computeCommandEncoderWithDescriptor:descriptor];
-    gEncoderCreateDepth -= 1;
+    id<MTLComputeCommandEncoder> encoder = nil;
+    @try {
+        encoder = [self pt_perf_computeCommandEncoderWithDescriptor:descriptor];
+    } @finally {
+        gEncoderCreateDepth -= 1;
+    }
 
     if (outer && encoder && !gPerfSuppressed && atomic_load(&gPerfEnabled)) {
         pt_installComputeEncoderHooksIfNeeded([encoder class]);
@@ -362,8 +386,12 @@ static void pt_finalizeCurrentFrameLocked(CFTimeInterval now,
 - (nullable id<MTLComputeCommandEncoder>)pt_perf_computeCommandEncoderWithDispatchType:(MTLDispatchType)dispatchType {
     BOOL outer = (gEncoderCreateDepth == 0);
     gEncoderCreateDepth += 1;
-    id<MTLComputeCommandEncoder> encoder = [self pt_perf_computeCommandEncoderWithDispatchType:dispatchType];
-    gEncoderCreateDepth -= 1;
+    id<MTLComputeCommandEncoder> encoder = nil;
+    @try {
+        encoder = [self pt_perf_computeCommandEncoderWithDispatchType:dispatchType];
+    } @finally {
+        gEncoderCreateDepth -= 1;
+    }
 
     if (outer && encoder && !gPerfSuppressed && atomic_load(&gPerfEnabled)) {
         pt_installComputeEncoderHooksIfNeeded([encoder class]);
@@ -562,7 +590,7 @@ static void pt_finalizeCurrentFrameLocked(CFTimeInterval now,
         os_unfair_lock_lock(&gPerfLock);
         PTActiveEncoderSlot *slot = pt_findActiveEncoderSlotLocked(encPtr);
         if (slot) {
-            if (slot->drawsInPass == 0) {
+            if (!slot->isParallelChild && slot->drawsInPass == 0) {
                 gAccum.emptyRenderPasses += 1;
             }
             slot->active = 0;

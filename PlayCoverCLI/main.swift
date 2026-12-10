@@ -12,7 +12,7 @@ private struct CLIOptions {
     var window: Double?
     var reset = false
     var leaks = false
-    var top: Int = 15
+    var top: Int?
     var last: String = "2m"
     var frames: Int = 1
     var timeout: Double?
@@ -46,7 +46,7 @@ private enum CommandParser {
           playcover-ctl gputrace enable|disable [--bundle-id <id>] [--hud-log]
           playcover-ctl gputrace launch [--bundle-id <id>] [--app <path>] [--hud-log] [--relaunch] [--timeout 15]
           playcover-ctl gputrace [capture] [--bundle-id <id>] [--pid <pid>] [--frames 1] [--timeout 10] [-o <path.gputrace>] [--open]
-          playcover-ctl gputrace inspect <path.gputrace>
+          playcover-ctl gputrace inspect <path.gputrace> [--top 25]
           playcover-ctl --help | --version
         """
         FileHandle.standardOutput.write(Data((text + "\n").utf8))
@@ -420,7 +420,7 @@ case "perf":
         reset: opts.reset,
         leaks: opts.leaks,
         duration: opts.duration.map { max(1, Int($0.rounded())) } ?? 3,
-        top: opts.top,
+        top: opts.top ?? 15,
         last: opts.last
     )
     switch sub {
@@ -459,7 +459,8 @@ case "gputrace":
         hudLog: opts.hudLog,
         relaunch: opts.relaunch,
         openResult: opts.openResult,
-        inspectPath: opts.positional.first
+        inspectPath: opts.positional.first,
+        top: opts.top ?? 25
     )
     switch sub {
     case "status":

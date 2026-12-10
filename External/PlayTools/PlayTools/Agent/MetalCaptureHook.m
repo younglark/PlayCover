@@ -55,18 +55,12 @@ static void pt_swizzleInstanceMethod(Class cls, SEL origSel, SEL swizSel) {
     Method swizMethod = class_getInstanceMethod(cls, swizSel);
     if (!origMethod || !swizMethod) { return; }
 
-    BOOL added = class_addMethod(cls,
-                                 origSel,
-                                 method_getImplementation(swizMethod),
-                                 method_getTypeEncoding(swizMethod));
-    if (added) {
-        class_replaceMethod(cls,
-                            swizSel,
-                            method_getImplementation(origMethod),
-                            method_getTypeEncoding(origMethod));
-    } else {
-        method_exchangeImplementations(origMethod, swizMethod);
-    }
+    IMP origIMP = method_getImplementation(origMethod);
+    IMP swizIMP = method_getImplementation(swizMethod);
+    if (origIMP == swizIMP) { return; }
+
+    class_replaceMethod(cls, swizSel, origIMP, method_getTypeEncoding(origMethod));
+    class_replaceMethod(cls, origSel, swizIMP, method_getTypeEncoding(origMethod));
 }
 
 static void pt_installCommandBufferAndDrawableHooks(id<MTLDevice> device, id<CAMetalDrawable> sampleDrawable);
@@ -371,41 +365,44 @@ static BOOL pt_encodeCopyIntoCommandBuffer(id<MTLCommandBuffer> commandBuffer,
 
     BOOL encoded = NO;
     [MetalPerfHook setSuppressedOnCurrentThread:YES];
-    if (useBlit) {
-        id<MTLBlitCommandEncoder> blit = [commandBuffer blitCommandEncoder];
-        if (blit) {
-            [blit copyFromTexture:srcTex
-                      sourceSlice:0
-                      sourceLevel:0
-                     sourceOrigin:MTLOriginMake(0, 0, 0)
-                       sourceSize:MTLSizeMake(w, h, 1)
-                        toTexture:dstTex
-                 destinationSlice:0
-                 destinationLevel:0
-                destinationOrigin:MTLOriginMake(0, 0, 0)];
-            [blit endEncoding];
-            encoded = YES;
+    @try {
+        if (useBlit) {
+            id<MTLBlitCommandEncoder> blit = [commandBuffer blitCommandEncoder];
+            if (blit) {
+                [blit copyFromTexture:srcTex
+                          sourceSlice:0
+                          sourceLevel:0
+                         sourceOrigin:MTLOriginMake(0, 0, 0)
+                           sourceSize:MTLSizeMake(w, h, 1)
+                            toTexture:dstTex
+                     destinationSlice:0
+                     destinationLevel:0
+                    destinationOrigin:MTLOriginMake(0, 0, 0)];
+                [blit endEncoding];
+                encoded = YES;
+            }
+        } else if (pso && (srcTex.usage & MTLTextureUsageShaderRead)) {
+            id<MTLComputeCommandEncoder> comp = [commandBuffer computeCommandEncoder];
+            if (comp) {
+                uint32_t applyLinearToSRGB = (fmt == MTLPixelFormatRGBA16Float ||
+                                              fmt == MTLPixelFormatRGBA32Float ||
+                                              fmt == MTLPixelFormatRG11B10Float) ? 1u : 0u;
+                [comp setComputePipelineState:pso];
+                [comp setTexture:srcTex atIndex:0];
+                [comp setTexture:dstTex atIndex:1];
+                [comp setBytes:&applyLinearToSRGB length:sizeof(applyLinearToSRGB) atIndex:0];
+                MTLSize tgSize = MTLSizeMake(8, 8, 1);
+                MTLSize tgCount = MTLSizeMake((w + tgSize.width - 1) / tgSize.width,
+                                              (h + tgSize.height - 1) / tgSize.height,
+                                              1);
+                [comp dispatchThreadgroups:tgCount threadsPerThreadgroup:tgSize];
+                [comp endEncoding];
+                encoded = YES;
+            }
         }
-    } else if (pso && (srcTex.usage & MTLTextureUsageShaderRead)) {
-        id<MTLComputeCommandEncoder> comp = [commandBuffer computeCommandEncoder];
-        if (comp) {
-            uint32_t applyLinearToSRGB = (fmt == MTLPixelFormatRGBA16Float ||
-                                          fmt == MTLPixelFormatRGBA32Float ||
-                                          fmt == MTLPixelFormatRG11B10Float) ? 1u : 0u;
-            [comp setComputePipelineState:pso];
-            [comp setTexture:srcTex atIndex:0];
-            [comp setTexture:dstTex atIndex:1];
-            [comp setBytes:&applyLinearToSRGB length:sizeof(applyLinearToSRGB) atIndex:0];
-            MTLSize tgSize = MTLSizeMake(8, 8, 1);
-            MTLSize tgCount = MTLSizeMake((w + tgSize.width - 1) / tgSize.width,
-                                          (h + tgSize.height - 1) / tgSize.height,
-                                          1);
-            [comp dispatchThreadgroups:tgCount threadsPerThreadgroup:tgSize];
-            [comp endEncoding];
-            encoded = YES;
-        }
+    } @finally {
+        [MetalPerfHook setSuppressedOnCurrentThread:NO];
     }
-    [MetalPerfHook setSuppressedOnCurrentThread:NO];
 
     if (!encoded) {
         CVPixelBufferRelease(pixelBuffer);
@@ -572,9 +569,13 @@ static BOOL pt_captureDirectDrawableIfNeeded(id drawableObj, id<MTLDevice> _Null
 
     id<MTLCommandBuffer> cb = [queue commandBuffer];
     if (cb) {
+        BOOL copied = NO;
         [MetalPerfHook setSuppressedOnCurrentThread:YES];
-        BOOL copied = pt_encodeCopyIntoCommandBuffer(cb, drawable);
-        [MetalPerfHook setSuppressedOnCurrentThread:NO];
+        @try {
+            copied = pt_encodeCopyIntoCommandBuffer(cb, drawable);
+        } @finally {
+            [MetalPerfHook setSuppressedOnCurrentThread:NO];
+        }
         if (copied) {
             [(NSObject *)cb pt_commit];
         }
