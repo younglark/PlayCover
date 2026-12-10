@@ -14,6 +14,9 @@ public class PlayCover: NSObject {
     @objc static public func launch() {
         quitWhenClose()
         AKInterface.initialize()
+        AKInterface.shared?.setupScreenshotButton? {
+            ScreenCaptureProbe.captureToClipboard()
+        }
         PlayScreen.shared.initialize()
         PlayInput.shared.initialize()
         DiscordIPC.shared.initialize()
@@ -27,12 +30,7 @@ public class PlayCover: NSObject {
             FileManager.default.changeCurrentDirectoryPath("/")
         }
 
-        // Forced rotation presents a temporary VC. If a native consent UIAlert is
-        // already up, that present/dismiss cycle makes the alert flash white / vanish.
-        // Wait until no UIAlertController is presented, then apply orientation.
-        if PlaySettings.shared.displayRotation != 0 {
-            scheduleDisplayRotation(attemptsLeft: 40)
-        }
+        PlayScreen.shared.fitDevicePanel()
     }
 
     /// Applies `displayRotation` once native alerts (e.g. terms consent) are gone.

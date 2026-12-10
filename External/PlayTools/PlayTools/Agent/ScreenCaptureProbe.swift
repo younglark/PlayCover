@@ -39,6 +39,42 @@ enum ScreenCaptureProbe {
         return CaptureResult(image: img, method: "uikit", meta: meta)
     }
 
+    /// Capture the current app window and copy the PNG image to the macOS clipboard.
+    static func captureToClipboard() {
+        let work = {
+            guard let result = captureBest() else {
+                Toast.showHint(title: "Screenshot failed")
+                return
+            }
+
+            var copied = false
+            if let pngData = result.image.pngData(),
+               let ak = AKInterface.shared {
+                copied = ak.copyImageDataToClipboard?(pngData) ?? false
+            }
+            if !copied {
+                UIPasteboard.general.image = result.image
+                copied = true
+            }
+
+            if copied {
+                if let warning = result.meta["warning"] as? String, !warning.isEmpty {
+                    Toast.showHint(title: "Screenshot copied (dark frame)")
+                } else {
+                    Toast.showHint(title: "Screenshot copied to clipboard")
+                }
+            } else {
+                Toast.showHint(title: "Failed to copy screenshot")
+            }
+        }
+
+        if Thread.isMainThread {
+            work()
+        } else {
+            DispatchQueue.main.async(execute: work)
+        }
+    }
+
     /// Capture once and write PNG + JSON report to Documents.
     @discardableResult
     static func runOnce() -> URL? {

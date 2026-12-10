@@ -7,6 +7,30 @@ import AppKit
 import Foundation
 import UniformTypeIdentifiers
 
+/// Same portrait points as `PlayDevicePanel` in PlayTools. The settings screen only displays them.
+struct DevicePanel {
+    var width: Int
+    var height: Int
+    var scale: Int
+
+    static func lookup(_ model: String) -> DevicePanel {
+        switch model {
+        case "iPhone17,2":
+            return DevicePanel(width: 440, height: 956, scale: 3)
+        case "iPhone16,2", "iPhone15,3":
+            return DevicePanel(width: 430, height: 932, scale: 3)
+        case "iPhone14,3":
+            return DevicePanel(width: 428, height: 926, scale: 3)
+        case "iPad16,6":
+            return DevicePanel(width: 1032, height: 1376, scale: 2)
+        case "iPad14,5", "iPad13,8", "iPad8,6", "iPad6,7":
+            return DevicePanel(width: 1024, height: 1366, scale: 2)
+        default:
+            return DevicePanel(width: 440, height: 956, scale: 3)
+        }
+    }
+}
+
 struct AppSettingsData: Codable {
     var bundleIdentifier: String = ""
 
@@ -147,24 +171,7 @@ class AppSettings {
     public func sync() {
         var updatedSettings = settings
         updatedSettings.notch = NSScreen.hasNotch()
-        if updatedSettings.resolution == 1 {
-            let resolution = AppSettings.autoResolution()
-            updatedSettings.windowWidth = resolution.width
-            updatedSettings.windowHeight = resolution.height
-        }
         settings = updatedSettings
-    }
-
-    static func autoResolution() -> (width: Int, height: Int) {
-        let width = Int(NSScreen.main?.frame.width ?? 1920)
-        let height = Int(NSScreen.main?.frame.height ?? 1080)
-        let wFloat = Float(width)
-        let hFloat = Float(height)
-        if NSScreen.hasNotch() && (hFloat/wFloat)*16.0 > 10.3 && (hFloat/wFloat)*16.0 < 10.4 {
-            return (width, Int((wFloat / 16) * 10))
-        } else {
-            return (width, height)
-        }
     }
 
     public func reset() {

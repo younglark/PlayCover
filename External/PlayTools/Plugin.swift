@@ -5,6 +5,7 @@
 //  Created by Isaac Marovitz on 13/09/2022.
 //
 
+import CoreGraphics
 import Foundation
 
 @objc(Plugin)
@@ -34,4 +35,11 @@ public protocol Plugin: NSObjectProtocol {
     func setupScrollWheel(_ onMoved: @escaping (CGFloat, CGFloat) -> Bool)
     func urlForApplicationWithBundleIdentifier(_ value: String) -> URL?
     func setMenuBarVisible(_ value: Bool)
+    @objc optional func copyImageDataToClipboard(_ pngData: Data) -> Bool
+    @objc optional func setupScreenshotButton(_ onCapture: @escaping () -> Void)
+    /// Fit the host window to the device panel. Points, not pixels. `animate` is unused.
+    @objc optional func applyWindowGeometry(hostWindow: UnsafeMutableRawPointer,
+                                           logicalWidth: CGFloat,
+                                           logicalHeight: CGFloat,
+                                           animate: Bool)
 }

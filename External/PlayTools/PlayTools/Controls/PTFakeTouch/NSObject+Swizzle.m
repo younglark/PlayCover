@@ -126,18 +126,51 @@ __attribute__((visibility("hidden")))
 
 
 
+- (CGRect) hook_panelFrame {
+    CGRect incoming = [self hook_panelFrame];
+    return CGRectMake(incoming.origin.x, incoming.origin.y,
+                      [[PlaySettings shared] panelWidth],
+                      [[PlaySettings shared] panelHeight]);
+}
+
+- (CGRect) hook_panelSceneBounds {
+    CGRect incoming = [self hook_panelSceneBounds];
+    return CGRectMake(incoming.origin.x, incoming.origin.y,
+                      [[PlaySettings shared] panelWidth],
+                      [[PlaySettings shared] panelHeight]);
+}
+
+- (CGRect) hook_panelScreenBounds {
+    CGRect incoming = [self hook_panelScreenBounds];
+    return CGRectMake(incoming.origin.x, incoming.origin.y,
+                      [[PlaySettings shared] panelWidth],
+                      [[PlaySettings shared] panelHeight]);
+}
+
+- (CGRect) hook_panelNativeBounds {
+    CGRect incoming = [self hook_panelNativeBounds];
+    CGFloat scale = [[PlaySettings shared] panelScale];
+    return CGRectMake(incoming.origin.x, incoming.origin.y,
+                      [[PlaySettings shared] panelWidth] * scale,
+                      [[PlaySettings shared] panelHeight] * scale);
+}
+
+- (CGSize) hook_panelSize {
+    return CGSizeMake([[PlaySettings shared] panelWidth], [[PlaySettings shared] panelHeight]);
+}
+
 - (long long) hook_orientation {
-    return 0;
+    // Portrait. UIDeviceOrientationPortrait and UIInterfaceOrientationPortrait are both 1.
+    return 1;
 }
 
 - (double) hook_nativeScale {
-    return [[PlaySettings shared] customScaler];
+    return [[PlaySettings shared] panelScale];
 }
 
 - (double) hook_scale {
-    // Return rounded value of [[PlaySettings shared] customScaler]
-    // Even though it is a double return, this will only accept .0 value or apps will crash
-    return round([[PlaySettings shared] customScaler]);
+    // Scale from the device table is already a whole number. A fractional scale crashes some apps.
+    return [[PlaySettings shared] panelScale];
 }
 
 - (double) get_default_height {
@@ -256,81 +289,18 @@ bool menuWasCreated = false;
 @implementation PTSwizzleLoader
 + (void)load {
     // This might need refactor soon
-    if(@available(iOS 16.3, *)) {
-        if ([[PlaySettings shared] resizableWindow]) {
-            [objc_getClass("_UIApplicationInfoParser") swizzleInstanceMethod:NSSelectorFromString(@"requiresFullScreen") withMethod:@selector(hook_requiresFullScreen)];
-            [objc_getClass("UIScreen") swizzleInstanceMethod:@selector(bounds) withMethod:@selector(hook_boundsResizable)];
-            [objc_getClass("UIScreen") swizzleInstanceMethod:@selector(nativeScale) withMethod:@selector(hook_nativeScale)];
-            [objc_getClass("UIScreen") swizzleInstanceMethod:@selector(scale) withMethod:@selector(hook_scale)];
-        }
-        else if ([[PlaySettings shared] adaptiveDisplay]) {
-            // This is an experimental fix
-            if ([[PlaySettings shared] inverseScreenValues]) {
-                // This lines set External Scene settings and other IOS10 Runtime services by swizzling
-                // In Sonoma 14.1 betas, frame method seems to be moved to FBSSceneSettingsCore
-                if(@available(iOS 17.1, *))
-                    [objc_getClass("FBSSceneSettingsCore") swizzleExchangeMethod:@selector(frame) withMethod:@selector(hook_frameDefault)];
-                else
-                    [objc_getClass("FBSSceneSettings") swizzleInstanceMethod:@selector(frame) withMethod:@selector(hook_frameDefault)];
-                [objc_getClass("FBSSceneSettings") swizzleInstanceMethod:@selector(bounds) withMethod:@selector(hook_boundsDefault)];
-                [objc_getClass("FBSDisplayMode") swizzleInstanceMethod:@selector(size) withMethod:@selector(hook_sizeDelfault)];
-                
-                // Fixes Apple mess at MacOS 13.2
-                [objc_getClass("UIDevice") swizzleInstanceMethod:@selector(orientation) withMethod:@selector(hook_orientation)];
-                [objc_getClass("UIScreen") swizzleInstanceMethod:@selector(nativeBounds) withMethod:@selector(hook_nativeBoundsDefault)];
-                [objc_getClass("UIScreen") swizzleInstanceMethod:@selector(nativeScale) withMethod:@selector(hook_nativeScale)];
-                [objc_getClass("UIScreen") swizzleInstanceMethod:@selector(scale) withMethod:@selector(hook_scale)];
-            } else {
-                // This acutally runs when adaptiveDisplay is normally triggered
-                if(@available(iOS 17.1, *))
-                    [objc_getClass("FBSSceneSettingsCore") swizzleExchangeMethod:@selector(frame) withMethod:@selector(hook_frame)];
-                else
-                    [objc_getClass("FBSSceneSettings") swizzleInstanceMethod:@selector(frame) withMethod:@selector(hook_frame)];
-                [objc_getClass("FBSSceneSettings") swizzleInstanceMethod:@selector(bounds) withMethod:@selector(hook_bounds)];
-                [objc_getClass("FBSDisplayMode") swizzleInstanceMethod:@selector(size) withMethod:@selector(hook_size)];
-                
-                [objc_getClass("UIDevice") swizzleInstanceMethod:@selector(orientation) withMethod:@selector(hook_orientation)];
-                [objc_getClass("UIScreen") swizzleInstanceMethod:@selector(nativeBounds) withMethod:@selector(hook_nativeBounds)];
-                [objc_getClass("UIScreen") swizzleInstanceMethod:@selector(nativeScale) withMethod:@selector(hook_nativeScale)];
-                [objc_getClass("UIScreen") swizzleInstanceMethod:@selector(scale) withMethod:@selector(hook_scale)];   
-            }
-        }
-        else {
-            if ([[PlaySettings shared] windowFixMethod] == 1) {
-                // do nothing:tm:
-            }
-            else {
-                CGFloat newValueW = (CGFloat) [self get_default_width];
-                [[PlaySettings shared] setValue:@(newValueW) forKey:@"windowSizeWidth"];
-                
-                CGFloat newValueH = (CGFloat)[self get_default_height];
-                [[PlaySettings shared] setValue:@(newValueH) forKey:@"windowSizeHeight"];
-                if (![[PlaySettings shared] inverseScreenValues]) {
-                    if(@available(iOS 17.1, *))
-                        [objc_getClass("FBSSceneSettingsCore") swizzleExchangeMethod:@selector(frame) withMethod:@selector(hook_frameDefault)];
-                    else
-                        [objc_getClass("FBSSceneSettings") swizzleInstanceMethod:@selector(frame) withMethod:@selector(hook_frameDefault)];
-                    [objc_getClass("FBSSceneSettings") swizzleInstanceMethod:@selector(bounds) withMethod:@selector(hook_boundsDefault)];
-                    [objc_getClass("FBSDisplayMode") swizzleInstanceMethod:@selector(size) withMethod:@selector(hook_sizeDelfault)];
-                }
-                [objc_getClass("UIDevice") swizzleInstanceMethod:@selector(orientation) withMethod:@selector(hook_orientation)];
-                [objc_getClass("UIScreen") swizzleInstanceMethod:@selector(nativeBounds) withMethod:@selector(hook_nativeBoundsDefault)];
-                
-                [objc_getClass("UIScreen") swizzleInstanceMethod:@selector(nativeScale) withMethod:@selector(hook_nativeScale)];
-                [objc_getClass("UIScreen") swizzleInstanceMethod:@selector(scale) withMethod:@selector(hook_scale)];
-            }
-        }
-    } 
-    else {
-        if ([[PlaySettings shared] adaptiveDisplay]) {
-                if(@available(iOS 17.1, *))
-                    [objc_getClass("FBSSceneSettingsCore") swizzleExchangeMethod:@selector(frame) withMethod:@selector(hook_frame)];
-                else
-                    [objc_getClass("FBSSceneSettings") swizzleInstanceMethod:@selector(frame) withMethod:@selector(hook_frame)];
-                [objc_getClass("FBSSceneSettings") swizzleInstanceMethod:@selector(bounds) withMethod:@selector(hook_bounds)];
-                [objc_getClass("FBSDisplayMode") swizzleInstanceMethod:@selector(size) withMethod:@selector(hook_size)];
-            }
-    }
+    // The selected device owns the panel. Resolution, inverse axes, and display rotation are not read.
+    if(@available(iOS 17.1, *))
+        [objc_getClass("FBSSceneSettingsCore") swizzleExchangeMethod:@selector(frame) withMethod:@selector(hook_panelFrame)];
+    else
+        [objc_getClass("FBSSceneSettings") swizzleInstanceMethod:@selector(frame) withMethod:@selector(hook_panelFrame)];
+    [objc_getClass("FBSSceneSettings") swizzleInstanceMethod:@selector(bounds) withMethod:@selector(hook_panelSceneBounds)];
+    [objc_getClass("FBSDisplayMode") swizzleInstanceMethod:@selector(size) withMethod:@selector(hook_panelSize)];
+    [objc_getClass("UIScreen") swizzleInstanceMethod:@selector(bounds) withMethod:@selector(hook_panelScreenBounds)];
+    [objc_getClass("UIScreen") swizzleInstanceMethod:@selector(nativeBounds) withMethod:@selector(hook_panelNativeBounds)];
+    [objc_getClass("UIScreen") swizzleInstanceMethod:@selector(nativeScale) withMethod:@selector(hook_nativeScale)];
+    [objc_getClass("UIScreen") swizzleInstanceMethod:@selector(scale) withMethod:@selector(hook_scale)];
+    [objc_getClass("UIDevice") swizzleInstanceMethod:@selector(orientation) withMethod:@selector(hook_orientation)];
     
     [objc_getClass("_UIMenuBuilder") swizzleInstanceMethod:sel_getUid("initWithRootMenu:") withMethod:@selector(initWithRootMenuHook:)];
     [objc_getClass("IOSViewController") swizzleInstanceMethod:@selector(prefersPointerLocked) withMethod:@selector(hook_prefersPointerLocked)];

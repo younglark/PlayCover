@@ -113,6 +113,11 @@ extension UIApplication {
             ModeAutomaton.onCmdK()
         }
     }
+
+    @objc
+    func copyScreenshot(_ sender: AnyObject) {
+        ScreenCaptureProbe.captureToClipboard()
+    }
 }
 
 extension UIViewController {
@@ -250,33 +255,20 @@ class MenuController {
             )
         }
 
-        // Every rotation item calls the *same selector*, passing its index in propertyList
-        let rotationMenuItems = [
-            "Landscape Left (0°)", "Portrait (90°)", "Landscape Right (180°)", "Portrait Upside Down (270°)"
-        ].enumerated().map { (index, title) in
-            UIKeyCommand(
-                title: title, image: nil,
-                action: #selector(UIApplication.rotateView(_:)),
-                input: "\(index + 1)",
-                modifierFlags: [.command, .shift], // ⌘⇧1–4
-                propertyList: ["rotationIndex": index]
-            )
+        let screenshotAction = UIAction(
+            title: NSLocalizedString("menu.keymapping.copyScreenshot", tableName: "Playtools",
+                                     value: "Copy Screenshot to Clipboard", comment: ""),
+            image: UIImage(systemName: "camera")
+        ) { _ in
+            ScreenCaptureProbe.captureToClipboard()
         }
-
-        let rotationMenu = UIMenu(
-            title: NSLocalizedString("menu.keymapping.rotateDisplay", tableName: "Playtools",
-                              value: "Rotate display area", comment: ""), image: nil,
-            identifier: .rotationOptionsMenu,
-            options: [],
-            children: rotationMenuItems
-        )
 
         // Combine all menus
         let arrowKeysGroup = UIMenu(
             title: "", image: nil,
             identifier: .keymappingOptionsMenu,
             options: .displayInline,
-            children: arrowKeyChildrenCommands + [rotationMenu]
+            children: arrowKeyChildrenCommands + [screenshotAction]
         )
 
         return UIMenu(title: NSLocalizedString("menu.keymapping", tableName: "Playtools",
@@ -292,5 +284,4 @@ extension UIMenu.Identifier {
     static var keymappingOptionsMenu: UIMenu.Identifier { UIMenu.Identifier("io.playcover.PlayTools.menus.keymapping") }
     static var debuggingMenu: UIMenu.Identifier { UIMenu.Identifier("io.playcover.PlayTools.menus.debug") }
     static var debuggingOptionsMenu: UIMenu.Identifier { UIMenu.Identifier("io.playcover.PlayTools.menus.debugging") }
-    static var rotationOptionsMenu: UIMenu.Identifier { UIMenu.Identifier("io.playcover.PlayTools.menus.rotation") }
 }

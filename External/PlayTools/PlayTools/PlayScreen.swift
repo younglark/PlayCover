@@ -86,17 +86,23 @@ public class PlayScreen: NSObject {
     @objc public static let shared = PlayScreen()
 
     func initialize() {
-        if resizable {
-            // Remove default size restrictions
-            NotificationCenter.default.addObserver(forName: UIWindow.didBecomeKeyNotification, object: nil,
-                queue: .main) { notification in
-                if let window = notification.object as? UIWindow,
-                   let windowScene = window.windowScene {
-                    windowScene.sizeRestrictions?.minimumSize = CGSize(width: 0, height: 0)
-                    windowScene.sizeRestrictions?.maximumSize = CGSize(width: .max, height: .max)
-                }
-            }
+        NotificationCenter.default.addObserver(forName: UIWindow.didBecomeKeyNotification, object: nil,
+            queue: .main) { _ in
+            PlayScreen.shared.fitDevicePanel()
         }
+    }
+
+    /// Size the host window to the device's portrait points. The launch call often runs before the window exists.
+    func fitDevicePanel() {
+        let panel = PlayDevicePanel.lookup(PlaySettings.shared.settingsData.iosDeviceModel)
+        let host = window ?? keyWindow
+        guard let uiWindow = host, let nsWindow = uiWindow.nsWindow else { return }
+        AKInterface.shared?.applyWindowGeometry?(
+            hostWindow: Unmanaged.passUnretained(nsWindow).toOpaque(),
+            logicalWidth: panel.width,
+            logicalHeight: panel.height,
+            animate: false
+        )
     }
 
     @objc public static func frame(_ rect: CGRect) -> CGRect {

@@ -3,6 +3,31 @@ import UIKit
 
 let settings = PlaySettings.shared
 
+/// Portrait point size and native scale for a spoofed device. The graphics settings
+/// no longer take a typed resolution; this table is the panel.
+struct PlayDevicePanel {
+    let width: CGFloat
+    let height: CGFloat
+    let scale: CGFloat
+
+    static func lookup(_ model: String) -> PlayDevicePanel {
+        switch model {
+        case "iPhone17,2":
+            return PlayDevicePanel(width: 440, height: 956, scale: 3)
+        case "iPhone16,2", "iPhone15,3":
+            return PlayDevicePanel(width: 430, height: 932, scale: 3)
+        case "iPhone14,3":
+            return PlayDevicePanel(width: 428, height: 926, scale: 3)
+        case "iPad16,6":
+            return PlayDevicePanel(width: 1032, height: 1376, scale: 2)
+        case "iPad14,5", "iPad13,8", "iPad8,6", "iPad6,7":
+            return PlayDevicePanel(width: 1024, height: 1366, scale: 2)
+        default:
+            return PlayDevicePanel(width: 440, height: 956, scale: 3)
+        }
+    }
+}
+
 @objc public final class PlaySettings: NSObject {
     @objc public static let shared = PlaySettings()
 
@@ -44,6 +69,10 @@ let settings = PlaySettings.shared
     @objc lazy var resizableWindow = settingsData.resolution == 6 ? true : false
 
     @objc lazy var deviceModel = settingsData.iosDeviceModel as NSString
+
+    @objc var panelWidth: CGFloat { PlayDevicePanel.lookup(settingsData.iosDeviceModel).width }
+    @objc var panelHeight: CGFloat { PlayDevicePanel.lookup(settingsData.iosDeviceModel).height }
+    @objc var panelScale: CGFloat { PlayDevicePanel.lookup(settingsData.iosDeviceModel).scale }
 
     @objc lazy var oemID: NSString = {
         switch settingsData.iosDeviceModel {
