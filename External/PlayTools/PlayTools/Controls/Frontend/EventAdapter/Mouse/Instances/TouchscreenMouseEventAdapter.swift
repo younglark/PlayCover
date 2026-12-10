@@ -120,15 +120,21 @@ public class TouchscreenMouseEventAdapter: MouseEventAdapter {
         return false
     }
 
+    private var fakeMouseDown = false
+
     public func handleLeftButton(pressed: Bool) -> Bool {
-        let pos = TouchscreenMouseEventAdapter.cursorPos()
-        if let pos = pos, TouchscreenMouseEventAdapter.shouldPassThroughNativeDialog(at: pos) {
-            return false
-        }
         if pressed {
-            guard let pos = pos else { return false }
-            return ActionDispatcher.dispatch(key: KeyCodeNames.fakeMouse, valueX: pos.x, valueY: pos.y)
+            fakeMouseDown = false
+            guard let pos = TouchscreenMouseEventAdapter.cursorPos() else { return false }
+            if TouchscreenMouseEventAdapter.shouldPassThroughNativeDialog(at: pos) {
+                return false
+            }
+            let dispatched = ActionDispatcher.dispatch(key: KeyCodeNames.fakeMouse, valueX: pos.x, valueY: pos.y)
+            fakeMouseDown = dispatched
+            return dispatched
         }
+        guard fakeMouseDown else { return false }
+        fakeMouseDown = false
         // Lift even when the cursor has left the scene, so the touch does not stay down.
         return ActionDispatcher.dispatch(key: KeyCodeNames.fakeMouse, pressed: false)
     }

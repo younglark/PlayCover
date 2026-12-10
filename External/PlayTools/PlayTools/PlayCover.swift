@@ -40,13 +40,24 @@ public class PlayCover: NSObject {
         shared.menuController = MenuController(with: menuBuilder)
     }
 
+    private static func isHostWindow(_ object: Any?) -> Bool {
+        guard let closingWindow = object as? NSObject else { return false }
+        if PlayScreen.shared.nsWindow?.isEqual(closingWindow) == true {
+            return true
+        }
+        return UIApplication.shared.connectedScenes
+            .compactMap { $0 as? UIWindowScene }
+            .flatMap(\.windows)
+            .contains { $0.nsWindow?.isEqual(closingWindow) == true }
+    }
+
     static public func quitWhenClose() {
         NotificationCenter.default.addObserver(
             forName: NSNotification.Name(rawValue: "NSWindowWillCloseNotification"),
             object: nil,
             queue: OperationQueue.main
         ) { notif in
-            if PlayScreen.shared.nsWindow?.isEqual(notif.object) ?? false {
+            if isHostWindow(notif.object) {
                 // Step 1: Resign active
                 for scene in UIApplication.shared.connectedScenes {
                     scene.delegate?.sceneWillResignActive?(scene)

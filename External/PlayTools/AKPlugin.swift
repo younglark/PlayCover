@@ -257,9 +257,6 @@ class AKPlugin: NSObject, Plugin {
 
         // Helper to detect whether the event is inside any of the window "traffic-light" buttons
         func isInTrafficLightArea(_ event: NSEvent) -> Bool {
-            if self.hideTitleBarSetting == false {
-                return false
-            }
             guard let win = event.window else { return false }
             let pointInWindow = event.locationInWindow
             let buttonTypes: [NSWindow.ButtonType] = [.closeButton, .miniaturizeButton, .zoomButton, .fullScreenButton]
@@ -287,8 +284,11 @@ class AKPlugin: NSObject, Plugin {
             return false
         }
 
+        var consumedButtons = Set<Int>()
+
         NSEvent.addLocalMonitorForEvents(matching: downType, handler: { event in
             self.trackMouse(event)
+            consumedButtons.remove(event.buttonNumber)
             // Always allow clicks on the window traffic-light buttons and screenshot button to pass through
             if isInTrafficLightArea(event) || isInScreenshotButton(event) {
                 return event
@@ -306,18 +306,19 @@ class AKPlugin: NSObject, Plugin {
             }
 
             // For traffic light buttons when fullscreen
-            if event.window != NSApplication.shared.windows.first! {
+            if event.window != NSApplication.shared.windows.first {
                 return event
             }
             if consumed(event.buttonNumber, true) {
+                consumedButtons.insert(event.buttonNumber)
                 return nil
             }
             return event
         })
         NSEvent.addLocalMonitorForEvents(matching: upType, handler: { event in
             self.trackMouse(event)
-            // Always allow releases on the traffic-light buttons and screenshot button to pass through
-            if isInTrafficLightArea(event) || isInScreenshotButton(event) {
+            let wasConsumed = consumedButtons.remove(event.buttonNumber) != nil
+            guard wasConsumed else {
                 return event
             }
             if consumed(event.buttonNumber, false) {
