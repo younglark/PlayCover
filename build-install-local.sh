@@ -383,6 +383,25 @@ fi
 cp -f "$BUILD_CLI_PATH" "${BUILD_APP_PATH}/Contents/MacOS/playcover-ctl"
 chmod +x "${BUILD_APP_PATH}/Contents/MacOS/playcover-ctl"
 
+if [[ -d "${ROOT_DIR}/skills" ]]; then
+    printf "==> Bundling Agent skills into PlayCover.app/Contents/Resources/skills...\n"
+    APP_SKILLS_DIR="${BUILD_APP_PATH}/Contents/Resources/skills"
+    rm -rf "$APP_SKILLS_DIR"
+    mkdir -p "$APP_SKILLS_DIR"
+    if command -v rsync >/dev/null 2>&1; then
+        rsync -a \
+            --exclude '__pycache__' \
+            --exclude '*.pyc' \
+            --exclude '*_test.py' \
+            "${ROOT_DIR}/skills/" "${APP_SKILLS_DIR}/"
+    else
+        ditto "${ROOT_DIR}/skills" "${APP_SKILLS_DIR}"
+        rm -rf "${APP_SKILLS_DIR}/__pycache__"
+        rm -f "${APP_SKILLS_DIR}"/*_test.py "${APP_SKILLS_DIR}"/*.pyc
+    fi
+    chmod +x "${APP_SKILLS_DIR}/install-skills.sh" "${APP_SKILLS_DIR}/install-skills.py"
+fi
+
 # PlayCover may copy frameworks without the plugin binary if packaging raced;
 # re-check and restore into the app bundle before signing.
 APP_PLAYTOOLS_FW="${BUILD_APP_PATH}/Contents/Frameworks/PlayTools.framework"
@@ -426,6 +445,14 @@ xattr -dr com.apple.quarantine "$INSTALL_APP_PATH" >/dev/null 2>&1 || true
 mkdir -p "${HOME}/bin"
 ln -sf "${INSTALL_APP_PATH}/Contents/MacOS/playcover-ctl" "${HOME}/bin/playcover-ctl"
 printf "==> Linked CLI: %s/bin/playcover-ctl -> %s/Contents/MacOS/playcover-ctl\n" "$HOME" "$INSTALL_APP_PATH"
+
+if [[ "${PLAYCOVER_SKIP_SKILL_INSTALL:-0}" != "1" ]] \
+    && [[ -x "${INSTALL_APP_PATH}/Contents/Resources/skills/install-skills.sh" ]] \
+    && command -v python3 >/dev/null 2>&1; then
+    printf "==> Installing Agent skills across installed coding agents...\n"
+    "${INSTALL_APP_PATH}/Contents/Resources/skills/install-skills.sh" \
+        --source "${INSTALL_APP_PATH}/Contents/Resources/skills"
+fi
 
 # Keep system PlayTools in sync (apps inject from ~/Library/Frameworks)
 printf "==> Installing PlayTools framework to ~/Library/Frameworks...\n"
