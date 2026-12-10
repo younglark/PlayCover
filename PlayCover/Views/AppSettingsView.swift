@@ -481,16 +481,11 @@ struct GraphicsView: View {
     private var customRenderPixels: String {
         let pixelWidth = Double(customWidth) * customScaler
         let pixelHeight = Double(customHeight) * customScaler
-        return "\(Self.pixelText(pixelWidth)) × \(Self.pixelText(pixelHeight))"
-    }
-
-    private static func pixelText(_ value: Double) -> String {
-        guard value.isFinite else { return "0" }
-        let whole = value.rounded()
-        if abs(value - whole) < 0.000_001, whole >= Double(Int.min), whole <= Double(Int.max) {
-            return String(Int(whole))
-        }
-        return String(format: "%.1f", value)
+        let widthText = pixelWidth.rounded() == pixelWidth
+            ? String(format: "%.0f", pixelWidth) : String(format: "%.1f", pixelWidth)
+        let heightText = pixelHeight.rounded() == pixelHeight
+            ? String(format: "%.0f", pixelHeight) : String(format: "%.1f", pixelHeight)
+        return "\(widthText) × \(heightText)"
     }
 
     func getWidthFromAspectRatio(_ height: Int) -> Int {

@@ -54,7 +54,6 @@ struct AppSettingsData: Codable {
     var resizableAspectRatioHeight = 0
     var blockSleepSpamming = false
     var ignoreUnityKeyboardInitializationError = false
-    /// Absent on old plists. Not a compatibility switch. Runtime geometry does not read it.
     var customInverseAxesMigrated = false
 
     init() {}
@@ -153,8 +152,6 @@ class AppSettings {
         }
     }
 
-    /// Disk is already Custom, and the latch key is absent (decoded as false). Inverse true swaps once.
-    /// Every resolution == 5 file, including inverse false, gets the latch. Other resolutions are left alone.
     private func migrateCustomInverseAxesIfNeeded() {
         guard settings.resolution == 5, !settings.customInverseAxesMigrated else { return }
         var updated = settings
@@ -166,7 +163,9 @@ class AppSettings {
             updated.windowHeight = beforeWidth
         }
         updated.customInverseAxesMigrated = true
+        suppressPersistence = true
         settings = updated
+        suppressPersistence = false
         let wrote = encode()
         Log.shared.log(
             "[PlayDisplay] migrate bundle=\(info.bundleIdentifier) swapped=\(swapped) " +

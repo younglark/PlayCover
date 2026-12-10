@@ -97,7 +97,6 @@ public class PlayScreen: NSObject {
                 }
             }
         }
-        // Not the resizable block above. Custom never enters that if, and that block only clears limits.
         if PlayDisplayState.shared.ownsVirtualPanel {
             NotificationCenter.default.addObserver(
                 forName: UIWindow.didBecomeKeyNotification,
@@ -110,7 +109,6 @@ public class PlayScreen: NSObject {
         }
     }
 
-    /// Registers the host NSWindow and asks the plugin to fit. animate is false in this slice.
     func applyVirtualPanelGeometry(animate: Bool) {
         guard PlayDisplayState.shared.ownsVirtualPanel else { return }
         guard let host = virtualPanelHostPointer() else { return }

@@ -134,7 +134,6 @@ struct AppSettingsData: Codable {
     var resizableAspectRatioHeight = 0
     var blockSleepSpamming = false
     var ignoreUnityKeyboardInitializationError = false
-    // Absent on old plists. Not a compatibility switch. Guest does not swap axes.
     var customInverseAxesMigrated = false
 
     init() {}

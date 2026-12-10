@@ -87,9 +87,7 @@ class AKPlugin: NSObject, Plugin {
     func applyWindowGeometry(hostWindow: UnsafeMutableRawPointer,
                              logicalWidth: CGFloat,
                              logicalHeight: CGFloat,
-                             animate: Bool) {
-        // Positive setFrame is not this slice, so animate is unused.
-        _ = animate
+                             animate _: Bool) {
         registeredHostWindow = hostWindow
         registeredLogicalWidth = logicalWidth
         registeredLogicalHeight = logicalHeight
@@ -97,7 +95,6 @@ class AKPlugin: NSObject, Plugin {
         runHostFitGate(window, logicalWidth: logicalWidth, logicalHeight: logicalHeight)
     }
 
-    /// Negative gate only. Does not setFrame, set contentAspectRatio, or record a dedup target.
     private func runHostFitGate(_ window: NSWindow, logicalWidth: CGFloat, logicalHeight: CGFloat) {
         if logicalWidth <= 0 || logicalHeight <= 0 {
             NSLog("%@", "[PlayDisplay] host fit skipped nonpositive logical size" as NSString)

@@ -183,6 +183,15 @@ __attribute__((visibility("hidden")))
     return [[PlayDisplayState shared] deviceOrientationRaw];
 }
 
+// Key "orientation" is a UIInterfaceOrientation raw value. Returning skips the
+// device-orientation ivar (that name flips 3 and 4) and any geometry update.
+- (void)hook_setValue:(id)value forKey:(NSString *)key {
+    if ([key isEqualToString:@"orientation"]) {
+        return;
+    }
+    [self hook_setValue:value forKey:key];
+}
+
 - (double) hook_nativeScale {
     return [[PlaySettings shared] customScaler];
 }
@@ -377,8 +386,6 @@ id PlayDisplayInvokeGetter(id object, const char *key, int *ok) {
             [objc_getClass("UIScreen") swizzleInstanceMethod:@selector(scale) withMethod:@selector(hook_scale)];
         }
         else if ([[PlayDisplayState shared] ownsVirtualPanel]) {
-            // resolution == 5, before adaptiveDisplay (Custom used to fall through into it).
-            // Size IMPs stay on today's inverse split. Returning logicalSize is a later change.
             if ([[PlaySettings shared] inverseScreenValues]) {
                 if(@available(iOS 17.1, *))
                     [objc_getClass("FBSSceneSettingsCore") swizzleExchangeMethod:@selector(frame) withMethod:@selector(hook_frameDefault)];
@@ -402,6 +409,7 @@ id PlayDisplayInvokeGetter(id object, const char *key, int *ok) {
                 [objc_getClass("UIScreen") swizzleInstanceMethod:@selector(nativeScale) withMethod:@selector(hook_nativeScale)];
                 [objc_getClass("UIScreen") swizzleInstanceMethod:@selector(scale) withMethod:@selector(hook_scale)];
             }
+            [objc_getClass("UIDevice") swizzleInstanceMethod:@selector(setValue:forKey:) withMethod:@selector(hook_setValue:forKey:)];
             playDisplayLoggedSizeHook = YES;
         }
         else if ([[PlaySettings shared] adaptiveDisplay]) {

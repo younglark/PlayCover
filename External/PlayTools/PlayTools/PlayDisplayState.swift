@@ -2,7 +2,6 @@
 //  PlayDisplayState.swift
 //  PlayTools
 //
-//  Runtime source for Custom resolution (resolution == 5).
 //  Hooks read this object on every call. Do not copy the values into C statics at +load.
 //
 
@@ -27,7 +26,6 @@ public final class PlayDisplayState: NSObject {
         PlaySettings.shared.settingsData.resolution == 5
     }
 
-    /// Stored windowWidth × windowHeight in points. Does not read inverseScreenValues.
     @objc public var logicalWidth: CGFloat {
         CGFloat(PlaySettings.shared.settingsData.windowWidth)
     }
@@ -46,7 +44,6 @@ public final class PlayDisplayState: NSObject {
         return interfaceOrientationRaw
     }
 
-    /// PR3 gates. Size hooks must not read these until a measurement note says to.
     @objc public var nativeBoundsIsPixels: Bool { false }
     @objc public var nativeBoundsUsesInterfaceAxes: Bool { false }
     @objc public var displayModeSizeIsPixels: Bool { false }

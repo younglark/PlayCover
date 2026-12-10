@@ -52,7 +52,6 @@ extension UIApplication {
         Toast.showHint(title: "Log marked")
     }
 
-    /// Custom menu path. Writes PlayDisplayState only. Does not present, and does not store the index in displayRotation.
     @objc
     func applyVirtualPanelRotation(_ sender: AnyObject) {
         guard let command = sender as? UICommand,
