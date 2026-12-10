@@ -41,6 +41,8 @@ public class PlayCover: NSObject {
             if isUIAlertControllerPresented() {
                 if attemptsLeft > 0 {
                     scheduleDisplayRotation(attemptsLeft: attemptsLeft - 1)
+                } else {
+                    PlayDisplayProbe.noteRotationExpired()
                 }
                 return
             }
@@ -58,6 +60,7 @@ public class PlayCover: NSObject {
                 from: rotateCommand,
                 for: nil
             )
+            PlayDisplayProbe.noteRotationScheduled()
         }
     }
 

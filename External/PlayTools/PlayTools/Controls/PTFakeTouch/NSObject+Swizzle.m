@@ -92,36 +92,84 @@ __attribute__((visibility("hidden")))
 }
 
 - (CGRect) hook_frameDefault {
-    return [PlayScreen frameDefault:[self hook_frameDefault]];
+    CGRect incoming = [self hook_frameDefault];
+    CGRect returned = [PlayScreen frameDefault:incoming];
+    [PlayDisplayProbe noteRectHook:@"hook_frameDefault"
+                          receiver:NSStringFromClass([self class])
+                          incoming:incoming
+                          returned:returned];
+    return returned;
 }
 
 - (CGRect) hook_boundsDefault {
-    return [PlayScreen boundsDefault:[self hook_boundsDefault]];
+    CGRect incoming = [self hook_boundsDefault];
+    CGRect returned = [PlayScreen boundsDefault:incoming];
+    [PlayDisplayProbe noteRectHook:@"hook_boundsDefault"
+                          receiver:NSStringFromClass([self class])
+                          incoming:incoming
+                          returned:returned];
+    return returned;
 }
 
 - (CGRect) hook_nativeBoundsDefault {
-    return [PlayScreen nativeBoundsDefault:[self hook_nativeBoundsDefault]];
+    CGRect incoming = [self hook_nativeBoundsDefault];
+    CGRect returned = [PlayScreen nativeBoundsDefault:incoming];
+    [PlayDisplayProbe noteRectHook:@"hook_nativeBoundsDefault"
+                          receiver:NSStringFromClass([self class])
+                          incoming:incoming
+                          returned:returned];
+    return returned;
 }
 
 - (CGSize) hook_sizeDelfault {
-    return [PlayScreen sizeAspectRatioDefault:[self hook_sizeDelfault]];
+    CGSize incoming = [self hook_sizeDelfault];
+    CGSize returned = [PlayScreen sizeAspectRatioDefault:incoming];
+    [PlayDisplayProbe noteSizeHook:@"hook_sizeDelfault"
+                          receiver:NSStringFromClass([self class])
+                          incoming:incoming
+                          returned:returned];
+    return returned;
 }
 
 
 - (CGRect) hook_frame {
-    return [PlayScreen frame:[self hook_frame]];
+    CGRect incoming = [self hook_frame];
+    CGRect returned = [PlayScreen frame:incoming];
+    [PlayDisplayProbe noteRectHook:@"hook_frame"
+                          receiver:NSStringFromClass([self class])
+                          incoming:incoming
+                          returned:returned];
+    return returned;
 }
 
 - (CGRect) hook_bounds {
-    return [PlayScreen bounds:[self hook_bounds]];
+    CGRect incoming = [self hook_bounds];
+    CGRect returned = [PlayScreen bounds:incoming];
+    [PlayDisplayProbe noteRectHook:@"hook_bounds"
+                          receiver:NSStringFromClass([self class])
+                          incoming:incoming
+                          returned:returned];
+    return returned;
 }
 
 - (CGRect) hook_nativeBounds {
-    return [PlayScreen nativeBounds:[self hook_nativeBounds]];
+    CGRect incoming = [self hook_nativeBounds];
+    CGRect returned = [PlayScreen nativeBounds:incoming];
+    [PlayDisplayProbe noteRectHook:@"hook_nativeBounds"
+                          receiver:NSStringFromClass([self class])
+                          incoming:incoming
+                          returned:returned];
+    return returned;
 }
 
 - (CGSize) hook_size {
-    return [PlayScreen sizeAspectRatio:[self hook_size]];
+    CGSize incoming = [self hook_size];
+    CGSize returned = [PlayScreen sizeAspectRatio:incoming];
+    [PlayDisplayProbe noteSizeHook:@"hook_size"
+                          receiver:NSStringFromClass([self class])
+                          incoming:incoming
+                          returned:returned];
+    return returned;
 }
 
 
@@ -331,7 +379,9 @@ bool menuWasCreated = false;
                 [objc_getClass("FBSDisplayMode") swizzleInstanceMethod:@selector(size) withMethod:@selector(hook_size)];
             }
     }
-    
+
+    [PlayDisplayProbe noteHookMatrix];
+
     [objc_getClass("_UIMenuBuilder") swizzleInstanceMethod:sel_getUid("initWithRootMenu:") withMethod:@selector(initWithRootMenuHook:)];
     [objc_getClass("IOSViewController") swizzleInstanceMethod:@selector(prefersPointerLocked) withMethod:@selector(hook_prefersPointerLocked)];
     // Set idiom to iPad

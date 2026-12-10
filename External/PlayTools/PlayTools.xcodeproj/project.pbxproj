@@ -11,6 +11,7 @@
 		A1B2C3D4E5F60718293A4B12 /* OCRProbe.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F60718293A4B11 /* OCRProbe.swift */; };
 		A1B2C3D4E5F60718293A4B02 /* ScreenCaptureProbe.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F60718293A4B01 /* ScreenCaptureProbe.swift */; };
 		2847AE48298EFC0F00B0F983 /* PlayScreen.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2847AE47298EFC0F00B0F983 /* PlayScreen.swift */; };
+		C4E901A22F11BD0100A1D002 /* PlayDisplayProbe.swift in Sources */ = {isa = PBXBuildFile; fileRef = C4E901A12F11BD0100A1D001 /* PlayDisplayProbe.swift */; };
 		6E76639B28D0FAE700DE4AF9 /* Plugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6E76639A28D0FAE700DE4AF9 /* Plugin.swift */; };
 		6E76639C28D0FAE700DE4AF9 /* Plugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6E76639A28D0FAE700DE4AF9 /* Plugin.swift */; };
 		6E7663A128D0FB5300DE4AF9 /* AKPlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6E7663A028D0FB5300DE4AF9 /* AKPlugin.swift */; };
@@ -111,6 +112,7 @@
 		A1B2C3D4E5F60718293A4B11 /* OCRProbe.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OCRProbe.swift; sourceTree = "<group>"; };
 		A1B2C3D4E5F60718293A4B01 /* ScreenCaptureProbe.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ScreenCaptureProbe.swift; sourceTree = "<group>"; };
 		2847AE47298EFC0F00B0F983 /* PlayScreen.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlayScreen.swift; sourceTree = "<group>"; };
+		C4E901A12F11BD0100A1D001 /* PlayDisplayProbe.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlayDisplayProbe.swift; sourceTree = "<group>"; };
 		6E76639628D0FA6200DE4AF9 /* AKInterface-Bridging-Header.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = "AKInterface-Bridging-Header.h"; sourceTree = "<group>"; };
 		6E76639A28D0FAE700DE4AF9 /* Plugin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Plugin.swift; sourceTree = "<group>"; };
 		6E7663A028D0FB5300DE4AF9 /* AKPlugin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AKPlugin.swift; sourceTree = "<group>"; };
@@ -462,6 +464,7 @@
 				AA719791287A481500623C15 /* Utils */,
 				AA71970A287A44D200623C15 /* Info.plist */,
 				AA719704287A44D200623C15 /* PlaySettings.swift */,
+				C4E901A12F11BD0100A1D001 /* PlayDisplayProbe.swift */,
 				AA719706287A44D200623C15 /* PlayCover.swift */,
 				AA719705287A44D200623C15 /* PlayLoader.h */,
 				AA719702287A44D200623C15 /* PlayLoader.m */,
@@ -787,6 +790,7 @@
 				6E7663A528D0FEBE00DE4AF9 /* AKPluginLoader.swift in Sources */,
 				9562D16F2AB50D34002C329D /* ActionDispatcher.swift in Sources */,
 				2847AE48298EFC0F00B0F983 /* PlayScreen.swift in Sources */,
+				C4E901A22F11BD0100A1D002 /* PlayDisplayProbe.swift in Sources */,
 				A1B2C3D4E5F60718293A4B02 /* ScreenCaptureProbe.swift in Sources */,
 				A1B2C3D4E5F60718293A4B12 /* OCRProbe.swift in Sources */,
 				A1B2C3D4E5F60718293A4B22 /* TouchProbe.swift in Sources */,
