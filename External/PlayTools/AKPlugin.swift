@@ -17,9 +17,10 @@ private struct AKAppSettingsData: Codable {
 
 class AKPlugin: NSObject, Plugin {
     private var onScreenshotRequested: (() -> Void)?
-    private var registeredHostWindow: UnsafeMutableRawPointer?
+    private weak var registeredHostWindow: NSWindow?
     private var registeredLogicalWidth: CGFloat = 0
     private var registeredLogicalHeight: CGFloat = 0
+    private let fittedWindows = NSHashTable<NSWindow>.weakObjects()
 
     required override init() {
         super.init()
@@ -66,9 +67,15 @@ class AKPlugin: NSObject, Plugin {
                     win.level = .floating
                 }
 
-                if let registered = self.registeredHostWindow,
-                   Unmanaged.passUnretained(win).toOpaque() == registered {
-                    self.fit(win, logicalWidth: self.registeredLogicalWidth, logicalHeight: self.registeredLogicalHeight)
+                if self.isHostAppWindow(win),
+                   self.registeredLogicalWidth > 0,
+                   self.registeredLogicalHeight > 0 {
+                    if !self.fittedWindows.contains(win) {
+                        self.fitInitialIfNeeded(win)
+                    } else {
+                        win.contentAspectRatio = NSSize(width: self.registeredLogicalWidth,
+                                                        height: self.registeredLogicalHeight)
+                    }
                 }
 
                 self.attachScreenshotAccessoryIfNeeded(to: win)
@@ -344,25 +351,99 @@ class AKPlugin: NSObject, Plugin {
         NSMenu.setMenuBarVisible(visible)
     }
 
-    func applyWindowGeometry(hostWindow: UnsafeMutableRawPointer,
-                             logicalWidth: CGFloat,
-                             logicalHeight: CGFloat,
-                             animate _: Bool) {
-        registeredHostWindow = hostWindow
-        registeredLogicalWidth = logicalWidth
-        registeredLogicalHeight = logicalHeight
-        let window = Unmanaged<NSWindow>.fromOpaque(hostWindow).takeUnretainedValue()
-        fit(window, logicalWidth: logicalWidth, logicalHeight: logicalHeight)
+    private func isHostAppWindow(_ window: NSWindow) -> Bool {
+        return !(window is NSPanel) && window.styleMask.contains(.titled) && window.canBecomeMain
     }
 
-    /// Aspect-fit the device point size into the visible frame. Fullscreen and non-positive sizes are left alone.
+    func configureDevicePanel(logicalWidth: CGFloat, logicalHeight: CGFloat) {
+        let work = {
+            self.registeredLogicalWidth = logicalWidth
+            self.registeredLogicalHeight = logicalHeight
+            for win in NSApplication.shared.windows where self.isHostAppWindow(win) {
+                if !self.fittedWindows.contains(win) {
+                    self.fitInitialIfNeeded(win)
+                }
+            }
+        }
+        if Thread.isMainThread {
+            work()
+        } else {
+            DispatchQueue.main.async(execute: work)
+        }
+    }
+
+    func applyWindowGeometry(hostWindow: UnsafeMutableRawPointer,
+                             logicalWidth: CGFloat,
+                             logicalHeight: CGFloat) {
+        let window = Unmanaged<NSWindow>.fromOpaque(hostWindow).takeUnretainedValue()
+        let work = {
+            if window === self.registeredHostWindow,
+               abs(self.registeredLogicalWidth - logicalWidth) < 0.5,
+               abs(self.registeredLogicalHeight - logicalHeight) < 0.5,
+               self.fittedWindows.contains(window) {
+                if logicalWidth > 0, logicalHeight > 0 {
+                    window.contentAspectRatio = NSSize(width: logicalWidth, height: logicalHeight)
+                }
+                return
+            }
+            self.registeredHostWindow = window
+            self.registeredLogicalWidth = logicalWidth
+            self.registeredLogicalHeight = logicalHeight
+            self.fit(window, logicalWidth: logicalWidth, logicalHeight: logicalHeight)
+        }
+        if Thread.isMainThread {
+            work()
+        } else {
+            DispatchQueue.main.async(execute: work)
+        }
+    }
+
+    private func fitInitialIfNeeded(_ window: NSWindow) {
+        let width = registeredLogicalWidth
+        let height = registeredLogicalHeight
+        guard width > 0, height > 0 else { return }
+        let wasAlreadyFitted = fittedWindows.contains(window)
+        registeredHostWindow = window
+        fit(window, logicalWidth: width, logicalHeight: height)
+        if !wasAlreadyFitted {
+            DispatchQueue.main.async { [weak self, weak window] in
+                guard let self, let window, !window.styleMask.contains(.fullScreen) else { return }
+                guard abs(self.registeredLogicalWidth - width) < 0.5,
+                      abs(self.registeredLogicalHeight - height) < 0.5 else { return }
+                guard let visible = (window.screen ?? NSScreen.main)?.visibleFrame else { return }
+                let target = self.fittedFrame(logicalWidth: width,
+                                              logicalHeight: height,
+                                              visible: visible,
+                                              window: window)
+                let cur = window.frame
+                if abs(cur.width - target.width) >= 0.5 ||
+                   abs(cur.height - target.height) >= 0.5 ||
+                   abs(cur.origin.x - target.origin.x) >= 0.5 ||
+                   abs(cur.origin.y - target.origin.y) >= 0.5 {
+                    self.fit(window, logicalWidth: width, logicalHeight: height)
+                }
+            }
+        }
+    }
+
+    /// Aspect-fit the device point size into the visible frame once. Fullscreen and non-positive sizes are left alone.
     private func fit(_ window: NSWindow, logicalWidth: CGFloat, logicalHeight: CGFloat) {
         guard logicalWidth > 0, logicalHeight > 0 else { return }
         if window.styleMask.contains(.fullScreen) { return }
         guard let visible = (window.screen ?? NSScreen.main)?.visibleFrame else { return }
 
-        let fitted = fittedContent(logicalWidth: logicalWidth, logicalHeight: logicalHeight, visible: visible, window: window)
+        window.styleMask.insert([.resizable])
+        window.minSize = NSSize(width: 100, height: 100)
+        window.maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
+        window.contentMinSize = NSSize(width: 100, height: 100)
+        window.contentMaxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
+
+        let fitted = fittedFrame(logicalWidth: logicalWidth,
+                                 logicalHeight: logicalHeight,
+                                 visible: visible,
+                                 window: window)
         window.contentAspectRatio = NSSize(width: logicalWidth, height: logicalHeight)
+        fittedWindows.add(window)
         let current = window.frame
         if abs(current.width - fitted.width) < 0.5,
            abs(current.height - fitted.height) < 0.5,
@@ -371,30 +452,34 @@ class AKPlugin: NSObject, Plugin {
             return
         }
         window.setFrame(fitted, display: true)
+        NSLog("[PlayTools/AKPlugin] fit window=%@ before=%@ target=%@ after=%@ min=%@ max=%@",
+              NSStringFromClass(type(of: window)),
+              NSStringFromRect(current),
+              NSStringFromRect(fitted),
+              NSStringFromRect(window.frame),
+              NSStringFromSize(window.minSize),
+              NSStringFromSize(window.maxSize))
     }
 
-    private func fittedContent(logicalWidth: CGFloat, logicalHeight: CGFloat, visible: NSRect, window: NSWindow) -> NSRect {
-        let scale = min(visible.width / logicalWidth, visible.height / logicalHeight)
-        var contentSize = NSSize(width: logicalWidth * scale, height: logicalHeight * scale)
-        var content = NSRect(
-            x: visible.midX - contentSize.width / 2,
-            y: visible.midY - contentSize.height / 2,
-            width: contentSize.width,
-            height: contentSize.height
-        )
-        var frame = window.frameRect(forContentRect: content)
-        if frame.width > visible.width || frame.height > visible.height {
-            let shrink = min(visible.width / frame.width, visible.height / frame.height)
-            contentSize = NSSize(width: contentSize.width * shrink, height: contentSize.height * shrink)
-            content = NSRect(
-                x: visible.midX - contentSize.width / 2,
-                y: visible.midY - contentSize.height / 2,
-                width: contentSize.width,
-                height: contentSize.height
-            )
-            frame = window.frameRect(forContentRect: content)
-        }
-        return frame
+    private func fittedFrame(logicalWidth: CGFloat,
+                             logicalHeight: CGFloat,
+                             visible: NSRect,
+                             window: NSWindow) -> NSRect {
+        let chrome = window.frameRect(forContentRect: .zero)
+        let chromeWidth = max(0, chrome.width)
+        let chromeHeight = max(0, chrome.height)
+        let availableWidth = max(1, visible.width - chromeWidth)
+        let availableHeight = max(1, visible.height - chromeHeight)
+        let scale = min(availableWidth / logicalWidth, availableHeight / logicalHeight)
+        let contentSize = NSSize(width: logicalWidth * scale, height: logicalHeight * scale)
+        let frameSize = window.frameRect(forContentRect: NSRect(origin: .zero, size: contentSize)).size
+        let minX = visible.minX
+        let maxX = max(visible.minX, visible.maxX - frameSize.width)
+        let minY = visible.minY
+        let maxY = max(visible.minY, visible.maxY - frameSize.height)
+        let originX = min(max(visible.midX - frameSize.width / 2, minX), maxX)
+        let originY = min(max(visible.midY - frameSize.height / 2, minY), maxY)
+        return NSRect(x: originX, y: originY, width: frameSize.width, height: frameSize.height)
     }
 
     func copyImageDataToClipboard(_ pngData: Data) -> Bool {
@@ -414,6 +499,7 @@ class AKPlugin: NSObject, Plugin {
 
     private func attachScreenshotAccessoryIfNeeded(to window: NSWindow) {
         guard self.hideTitleBarSetting == false else { return }
+        guard !(window is NSPanel) else { return }
         guard window.styleMask.contains(.titled) else { return }
         if window.titlebarAccessoryViewControllers.contains(where: { $0 is ScreenshotTitlebarAccessoryViewController }) {
             return

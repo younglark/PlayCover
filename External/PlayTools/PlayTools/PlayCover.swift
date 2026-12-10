@@ -17,6 +17,10 @@ public class PlayCover: NSObject {
         AKInterface.shared?.setupScreenshotButton? {
             ScreenCaptureProbe.captureToClipboard()
         }
+        AKInterface.shared?.configureDevicePanel?(
+            logicalWidth: PlaySettings.shared.panelWidth,
+            logicalHeight: PlaySettings.shared.panelHeight
+        )
         PlayScreen.shared.initialize()
         PlayInput.shared.initialize()
         DiscordIPC.shared.initialize()
@@ -29,50 +33,6 @@ public class PlayCover: NSObject {
             // Change the working directory to / just like iOS
             FileManager.default.changeCurrentDirectoryPath("/")
         }
-
-        PlayScreen.shared.fitDevicePanel()
-    }
-
-    /// Applies `displayRotation` once native alerts (e.g. terms consent) are gone.
-    private static func scheduleDisplayRotation(attemptsLeft: Int) {
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
-            if isUIAlertControllerPresented() {
-                if attemptsLeft > 0 {
-                    scheduleDisplayRotation(attemptsLeft: attemptsLeft - 1)
-                }
-                return
-            }
-            let rotateCommand = UIKeyCommand(
-                title: "Keep Rotation Command",
-                image: nil,
-                action: #selector(UIApplication.rotateView(_:)),
-                input: "",
-                modifierFlags: [],
-                propertyList: ["rotationIndex": PlaySettings.shared.displayRotation]
-            )
-            UIApplication.shared.sendAction(
-                #selector(UIApplication.rotateView(_:)),
-                to: UIApplication.shared,
-                from: rotateCommand,
-                for: nil
-            )
-        }
-    }
-
-    private static func isUIAlertControllerPresented() -> Bool {
-        for scene in UIApplication.shared.connectedScenes {
-            guard let windowScene = scene as? UIWindowScene else { continue }
-            for window in windowScene.windows where !window.isHidden {
-                var vc: UIViewController? = window.rootViewController
-                while let current = vc {
-                    if current is UIAlertController {
-                        return true
-                    }
-                    vc = current.presentedViewController
-                }
-            }
-        }
-        return false
     }
 
     @objc static public func initMenu(menu: NSObject) {

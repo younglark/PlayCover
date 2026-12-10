@@ -57,14 +57,10 @@ enum ScreenCaptureProbe {
                 copied = true
             }
 
-            if copied {
-                if let warning = result.meta["warning"] as? String, !warning.isEmpty {
-                    Toast.showHint(title: "Screenshot copied (dark frame)")
-                } else {
-                    Toast.showHint(title: "Screenshot copied to clipboard")
-                }
+            if let warning = result.meta["warning"] as? String, !warning.isEmpty {
+                Toast.showHint(title: "Screenshot copied (dark frame)")
             } else {
-                Toast.showHint(title: "Failed to copy screenshot")
+                Toast.showHint(title: "Screenshot copied to clipboard")
             }
         }
 

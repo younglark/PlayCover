@@ -118,20 +118,7 @@ class Installer {
                 } else {
                     finalURL = try wrap(app)
 
-                    // Check before PlayApp init: AppSettings creates a default plist if missing.
-                    let settingsURL = AppSettings.appSettingsDir
-                        .appendingPathComponent(app.info.bundleIdentifier)
-                        .appendingPathExtension("plist")
-                    let isNewAppSettings = !FileManager.default.fileExists(atPath: settingsURL.path)
-
                     let installedApp = PlayApp(appUrl: finalURL)
-
-                    // Brand-new settings keep the device-model panel.
-                    // Existing per-app settings are preserved on reinstall/update.
-                    if installPlayTools && isNewAppSettings {
-                        applyDetectedDisplayRotationIfNeeded(to: installedApp)
-                    }
-
                     installedApp.sign()
                 }
 
@@ -246,12 +233,5 @@ class Installer {
 
         try FileManager.default.moveItem(at: baseApp.url, to: location)
         return location
-    }
-
-    /// The selected device owns the panel. Detected orientation is not written.
-    /// Call only for brand-new app settings.
-    static func applyDetectedDisplayRotationIfNeeded(to app: PlayApp) {
-        let model = app.settings.settings.iosDeviceModel
-        print("[Installer] Device panel follows iosDeviceModel=\(model) for \(app.info.bundleIdentifier)")
     }
 }

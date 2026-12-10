@@ -7,27 +7,32 @@ import AppKit
 import Foundation
 import UniformTypeIdentifiers
 
-/// Same portrait points as `PlayDevicePanel` in PlayTools. The settings screen only displays them.
+/// Same device panel dimensions as `PlayDevicePanel` in PlayTools. The settings screen only displays them.
 struct DevicePanel {
     var width: Int
     var height: Int
     var scale: Int
 
-    static func lookup(_ model: String) -> DevicePanel {
+    static func lookup(_ model: String, isLandscape: Bool = false) -> DevicePanel {
+        let base: DevicePanel
         switch model {
         case "iPhone17,2":
-            return DevicePanel(width: 440, height: 956, scale: 3)
+            base = DevicePanel(width: 440, height: 956, scale: 3)
         case "iPhone16,2", "iPhone15,3":
-            return DevicePanel(width: 430, height: 932, scale: 3)
+            base = DevicePanel(width: 430, height: 932, scale: 3)
         case "iPhone14,3":
-            return DevicePanel(width: 428, height: 926, scale: 3)
+            base = DevicePanel(width: 428, height: 926, scale: 3)
         case "iPad16,6":
-            return DevicePanel(width: 1032, height: 1376, scale: 2)
+            base = DevicePanel(width: 1032, height: 1376, scale: 2)
         case "iPad14,5", "iPad13,8", "iPad8,6", "iPad6,7":
-            return DevicePanel(width: 1024, height: 1366, scale: 2)
+            base = DevicePanel(width: 1024, height: 1366, scale: 2)
         default:
-            return DevicePanel(width: 440, height: 956, scale: 3)
+            base = DevicePanel(width: 440, height: 956, scale: 3)
         }
+        if isLandscape {
+            return DevicePanel(width: base.height, height: base.width, scale: base.scale)
+        }
+        return base
     }
 }
 

@@ -37,9 +37,10 @@ public protocol Plugin: NSObjectProtocol {
     func setMenuBarVisible(_ value: Bool)
     @objc optional func copyImageDataToClipboard(_ pngData: Data) -> Bool
     @objc optional func setupScreenshotButton(_ onCapture: @escaping () -> Void)
-    /// Fit the host window to the device panel. Points, not pixels. `animate` is unused.
+    /// Register the device panel point size so the host window fits on launch and activation.
+    @objc optional func configureDevicePanel(logicalWidth: CGFloat, logicalHeight: CGFloat)
+    /// Fit the host window to the device panel. Points, not pixels.
     @objc optional func applyWindowGeometry(hostWindow: UnsafeMutableRawPointer,
                                            logicalWidth: CGFloat,
-                                           logicalHeight: CGFloat,
-                                           animate: Bool)
+                                           logicalHeight: CGFloat)
 }

@@ -49,9 +49,7 @@ public class ControlMode: Equatable {
         setupMouseMoved(maxPollingRate: 125)
         setupMouseButtons()
 
-        if PlaySettings.shared.resizableWindow {
-            initializeResizableWindowSupport()
-        }
+        initializeResizableWindowSupport()
 
         ActionDispatcher.build()
     }

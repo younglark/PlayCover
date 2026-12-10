@@ -19,16 +19,6 @@ public class TouchscreenMouseEventAdapter: MouseEventAdapter {
         // Title bar and areas outside the content view are not part of the scene.
         guard ak.contentPointer(&contentPoint, size: &contentSize) else { return nil }
 
-        if screen.resizable && !screen.fullscreen {
-            // Leave the outer edge to the system so the window can still be resized.
-            let margin = CGFloat(10)
-            if contentPoint.x < margin || contentPoint.y < margin ||
-                contentPoint.x > contentSize.width - margin ||
-                contentPoint.y > contentSize.height - margin {
-                return nil
-            }
-        }
-
         let viewRect = screen.keyWindow?.bounds ?? screen.screenRect
         guard let mapped = uiPoint(contentPoint: contentPoint,
                                    contentSize: contentSize,

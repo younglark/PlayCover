@@ -270,47 +270,38 @@ public class AppInfo {
 
     // MARK: - Interface Orientation
 
-    /// Raw orientation strings from Info.plist.
-    /// Prefers iPad key (PlayCover typically reports as iPad), then iPhone key,
-    /// then scene-based manifests used by newer apps.
-    var supportedInterfaceOrientations: [String] {
-        if let ipad = self[strings: "UISupportedInterfaceOrientations~ipad"], !ipad.isEmpty {
-            return ipad
-        }
-        if let phone = self[strings: "UISupportedInterfaceOrientations"], !phone.isEmpty {
-            return phone
+    /// Raw orientation strings from Info.plist matching `PlayDevicePanel` resolution rules.
+    func supportedInterfaceOrientations(for deviceModel: String) -> [String] {
+        let keys: [String] = deviceModel.hasPrefix("iPad")
+            ? ["UISupportedInterfaceOrientations~ipad", "UISupportedInterfaceOrientations"]
+            : ["UISupportedInterfaceOrientations~iphone",
+               "UISupportedInterfaceOrientations",
+               "UISupportedInterfaceOrientations~ipad"]
+
+        for key in keys {
+            if let list = self[strings: key], !list.isEmpty {
+                return list
+            }
         }
         return sceneSupportedInterfaceOrientations
     }
 
-    /// PlayTools `displayRotation` inferred from Info.plist:
-    /// `0` default, `1` portrait, `2` landscapeRight, `3` portraitUpsideDown.
-    /// Returns `0` when both axes are supported or orientations are unknown.
-    var preferredDisplayRotation: Int {
-        Self.displayRotation(from: supportedInterfaceOrientations)
-    }
-
-    static func displayRotation(from orientations: [String]) -> Int {
-        guard !orientations.isEmpty else { return 0 }
-
-        let set = Set(orientations)
+    func prefersLandscapePanel(for deviceModel: String) -> Bool {
+        let set = Set(supportedInterfaceOrientations(for: deviceModel))
         let hasPortrait = set.contains("UIInterfaceOrientationPortrait")
-        let hasUpsideDown = set.contains("UIInterfaceOrientationPortraitUpsideDown")
-        let hasLandscapeLeft = set.contains("UIInterfaceOrientationLandscapeLeft")
-        let hasLandscapeRight = set.contains("UIInterfaceOrientationLandscapeRight")
+            || set.contains("UIInterfaceOrientationPortraitUpsideDown")
+        let hasLandscape = set.contains("UIInterfaceOrientationLandscapeLeft")
+            || set.contains("UIInterfaceOrientationLandscapeRight")
 
-        let portraitOnly = (hasPortrait || hasUpsideDown) && !hasLandscapeLeft && !hasLandscapeRight
-        let landscapeOnly = (hasLandscapeLeft || hasLandscapeRight) && !hasPortrait && !hasUpsideDown
-
-        if portraitOnly {
-            // Prefer upright portrait when available; otherwise upside-down only.
-            if hasPortrait { return 1 }
-            return 3
+        if hasLandscape && !hasPortrait {
+            return true
         }
-        if landscapeOnly {
-            return 2
+        if hasPortrait && !hasLandscape {
+            return false
         }
-        return 0
+        let initial = self[string: "UIInterfaceOrientation"]
+        return initial == "UIInterfaceOrientationLandscapeLeft"
+            || initial == "UIInterfaceOrientationLandscapeRight"
     }
 
     private var sceneSupportedInterfaceOrientations: [String] {

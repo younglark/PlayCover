@@ -211,9 +211,13 @@ struct GraphicsView: View {
                     .frame(width: 250)
                 }
                 HStack {
-                    let panel = DevicePanel.lookup(settings.settings.iosDeviceModel)
+                    let isLandscape = settings.info.prefersLandscapePanel(for: settings.settings.iosDeviceModel)
+                    let panel = DevicePanel.lookup(settings.settings.iosDeviceModel, isLandscape: isLandscape)
                     Spacer()
-                    Text("\(panel.width) × \(panel.height) pt · \(panel.width * panel.scale) × \(panel.height * panel.scale) px")
+                    Text(
+                        "\(panel.width) × \(panel.height) pt · " +
+                        "\(panel.width * panel.scale) × \(panel.height * panel.scale) px"
+                    )
                         .foregroundColor(.secondary)
                 }
                 VStack(alignment: .leading) {

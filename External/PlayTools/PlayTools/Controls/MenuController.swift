@@ -7,23 +7,6 @@
 
 import UIKit
 
-class RotateViewController: UIViewController {
-    static let orientationList: [UIInterfaceOrientation] = [
-        .landscapeLeft, .portrait, .landscapeRight, .portraitUpsideDown]
-    static var orientationTraverser = 0
-
-    static func rotate(deviceOrientation: Int) {
-        orientationTraverser = deviceOrientation
-    }
-
-    override var preferredInterfaceOrientationForPresentation: UIInterfaceOrientation {
-        RotateViewController.orientationList[
-            RotateViewController.orientationTraverser % RotateViewController.orientationList.count]
-    }
-    override var supportedInterfaceOrientations: UIInterfaceOrientationMask { .all }
-    override var modalPresentationStyle: UIModalPresentationStyle { get {.fullScreen} set {} }
-}
-
 extension UIApplication {
     @objc
     func switchEditorMode(_ sender: AnyObject) {
@@ -50,24 +33,6 @@ extension UIApplication {
     func markToucherLog(_ sender: AnyObject) {
         Toucher.writeLog(logMessage: "mark")
         Toast.showHint(title: "Log marked")
-    }
-
-    @objc
-    func rotateView(_ sender: AnyObject) {
-        for scene in connectedScenes {
-            guard let windowScene = scene as? UIWindowScene else { continue }
-            for window in windowScene.windows {
-                guard let rootViewController = window.rootViewController else { continue }
-                if let dict = sender.propertyList as? [String: Any],
-                   let index = dict["rotationIndex"] as? Int {
-                    rootViewController.rotateView(sender, deviceOrientation: index)
-                }
-            }
-        }
-
-        DispatchQueue.main.asyncAfter(deadline: DispatchTime.now() + 2, execute: {
-            Toast.showHint(title: "Rotated")
-        })
     }
 
     @objc
@@ -113,24 +78,6 @@ extension UIApplication {
             ModeAutomaton.onCmdK()
         }
     }
-
-    @objc
-    func copyScreenshot(_ sender: AnyObject) {
-        ScreenCaptureProbe.captureToClipboard()
-    }
-}
-
-extension UIViewController {
-    @objc
-    func rotateView(_ sender: AnyObject, deviceOrientation: Int) {
-        RotateViewController.rotate(deviceOrientation: deviceOrientation)
-        RotateViewController.orientationTraverser %= RotateViewController.orientationList.count
-        let viewController = RotateViewController(nibName: nil, bundle: nil)
-        self.present(viewController, animated: true)
-        DispatchQueue.main.asyncAfter(deadline: DispatchTime.now() + 1, execute: {
-            self.dismiss(animated: true)
-        })
-    }
 }
 
 struct CommandsList {
@@ -160,7 +107,6 @@ var iconsSelctor = [
     UIImage(systemName: "trash.fill"),
     UIImage(systemName: "square.resize.up"),
     UIImage(systemName: "square.resize.down"),
-    UIImage(systemName: "rectangle.landscape.rotate"),
     UIImage(systemName: "wrench.and.screwdriver"),
     UIImage(systemName: "pointer.arrow.slash"),
     UIImage(systemName: "arrow.down.square"),
@@ -170,7 +116,6 @@ var keymappingSelectors = [#selector(UIApplication.switchEditorMode(_:)),
                            #selector(UIApplication.removeElement(_:)),
                            #selector(UIApplication.upscaleElement(_:)),
                            #selector(UIApplication.downscaleElement(_:)),
-                           #selector(UIApplication.rotateView(_:)),
                            #selector(UIApplication.toggleDebugOverlay(_:)),
                            #selector(UIApplication.hideCursor(_:)),
                            #selector(UIApplication.previousKeymap(_:)),

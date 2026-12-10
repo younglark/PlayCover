@@ -91,46 +91,11 @@ __attribute__((visibility("hidden")))
     return false;
 }
 
-- (CGRect) hook_frameDefault {
-    return [PlayScreen frameDefault:[self hook_frameDefault]];
-}
-
-- (CGRect) hook_boundsDefault {
-    return [PlayScreen boundsDefault:[self hook_boundsDefault]];
-}
-
-- (CGRect) hook_nativeBoundsDefault {
-    return [PlayScreen nativeBoundsDefault:[self hook_nativeBoundsDefault]];
-}
-
-- (CGSize) hook_sizeDelfault {
-    return [PlayScreen sizeAspectRatioDefault:[self hook_sizeDelfault]];
-}
-
-
-- (CGRect) hook_frame {
-    return [PlayScreen frame:[self hook_frame]];
-}
-
-- (CGRect) hook_bounds {
-    return [PlayScreen bounds:[self hook_bounds]];
-}
-
-- (CGRect) hook_nativeBounds {
-    return [PlayScreen nativeBounds:[self hook_nativeBounds]];
-}
-
-- (CGSize) hook_size {
-    return [PlayScreen sizeAspectRatio:[self hook_size]];
-}
-
-
-
 - (CGRect) hook_panelFrame {
     CGRect incoming = [self hook_panelFrame];
     return CGRectMake(incoming.origin.x, incoming.origin.y,
-                      [[PlaySettings shared] panelWidth],
-                      [[PlaySettings shared] panelHeight]);
+                      [[PlaySettings shared] panelPortraitWidth],
+                      [[PlaySettings shared] panelPortraitHeight]);
 }
 
 - (CGRect) hook_panelSceneBounds {
@@ -151,8 +116,8 @@ __attribute__((visibility("hidden")))
     CGRect incoming = [self hook_panelNativeBounds];
     CGFloat scale = [[PlaySettings shared] panelScale];
     return CGRectMake(incoming.origin.x, incoming.origin.y,
-                      [[PlaySettings shared] panelWidth] * scale,
-                      [[PlaySettings shared] panelHeight] * scale);
+                      [[PlaySettings shared] panelPortraitWidth] * scale,
+                      [[PlaySettings shared] panelPortraitHeight] * scale);
 }
 
 - (CGSize) hook_panelSize {
@@ -160,8 +125,7 @@ __attribute__((visibility("hidden")))
 }
 
 - (long long) hook_orientation {
-    // Portrait. UIDeviceOrientationPortrait and UIInterfaceOrientationPortrait are both 1.
-    return 1;
+    return [[PlaySettings shared] panelDeviceOrientation];
 }
 
 - (double) hook_nativeScale {
@@ -171,23 +135,6 @@ __attribute__((visibility("hidden")))
 - (double) hook_scale {
     // Scale from the device table is already a whole number. A fractional scale crashes some apps.
     return [[PlaySettings shared] panelScale];
-}
-
-- (double) get_default_height {
-    return [[UIScreen mainScreen] bounds].size.height;
-    
-}
-- (double) get_default_width {
-    return [[UIScreen mainScreen] bounds].size.width;
-    
-}
-
-- (CGRect) hook_boundsResizable {
-    return [PlayScreen boundsResizable:[self hook_boundsResizable]];
-}
-
-- (BOOL) hook_requiresFullScreen {
-    return NO;
 }
 
 - (void) hook_setCurrentSubscription:(VSSubscription *)currentSubscription {
