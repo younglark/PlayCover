@@ -8,7 +8,6 @@
 import Foundation
 import CryptoKit
 import SwiftUI
-import Security
 
 struct KeyCover {
     static var shared = KeyCover()
@@ -32,6 +31,7 @@ struct KeyCover {
 
     func isKeyCoverEnabled() -> Bool {
         return KeyCoverPreferences.shared.keyCoverEnabled != .disabled
+            && KeyCoverPassword.shared.hasMasterKey()
     }
 
     func listKeychains() -> [KeyCoverKey] {
@@ -98,7 +98,7 @@ class KeyCoverObservable: ObservableObject {
     @Published var keychains = KeyCover.shared.listKeychains()
 
     @Published var isKeyCoverUnlockingPromptShown = KeyCoverPreferences.shared.keyCoverEnabled == .selfGeneratedPassword
-    ? false : KeyCoverPreferences.shared.keyCoverEnabled == .disabled
+    ? false : !KeyCover.shared.isKeyCoverEnabled()
     ? false : KeyCoverPreferences.shared.promptForKeyCoverPasswordAtLaunch
 
     func update() {
@@ -181,16 +181,17 @@ struct KeyCoverKey {
 class KeyCoverPassword {
     static let shared = KeyCoverPassword()
 
-    let tag = "io.playcover.masterkey"
+    static var masterKeyURL: URL {
+        PlayTools.playCoverContainer
+            .appendingPathComponent("KeyCover")
+            .appendingPathComponent("masterkey")
+    }
+
+    func hasMasterKey() -> Bool {
+        FileManager.default.fileExists(atPath: Self.masterKeyURL.path)
+    }
 
     func setKeyCoverPassword(_ key: String) {
-        // swiftlint: disable force_unwrapping
-        let query: [String: Any] = [kSecClass as String: kSecClassGenericPassword,
-                                    kSecAttrService as String: tag,
-                                    kSecAttrAccount as String: tag,
-                                    kSecValueData as String: key.data(using: .utf8)!]
-        // swiftlint: enable force_unwrapping
-        // thank you apple very cool
         // Get the key
         let oldKey = getKeyCoverPassword()
         // if it is not nil, then we need to decrypt all the keychains
@@ -200,16 +201,22 @@ class KeyCoverPassword {
                 try? keychain.decryptKeyDB()
             }
             KeyCover.shared.keyCoverPlainTextKey = nil
-            // Remove any existing master key
-            SecItemDelete(query as CFDictionary)
+            deleteMasterKeyFile()
         }
 
-        // Store the master key in macOS keychain
-        Task(priority: .userInitiated) {
-            let status = SecItemAdd(query as CFDictionary, nil)
-            if status != errSecSuccess {
-                print("Error storing master key in keychain: \(status)")
-            }
+        // Store the master key locally in the PlayCover container
+        do {
+            try FileManager.default.createDirectory(
+                at: Self.masterKeyURL.deletingLastPathComponent(),
+                withIntermediateDirectories: true
+            )
+            try key.write(to: Self.masterKeyURL, atomically: true, encoding: .utf8)
+            try? FileManager.default.setAttributes(
+                [.posixPermissions: 0o600],
+                ofItemAtPath: Self.masterKeyURL.path
+            )
+        } catch {
+            Log.shared.error(error)
         }
 
         KeyCover.shared.keyCoverPlainTextKey = key
@@ -225,40 +232,21 @@ class KeyCoverPassword {
     }
 
     func getKeyCoverPassword() -> String? {
-        // Get the master key from macOS keychain
-        let query: [String: Any] = [kSecClass as String: kSecClassGenericPassword,
-                                    kSecAttrService as String: tag,
-                                    kSecAttrAccount as String: tag,
-                                    kSecReturnData as String: kCFBooleanTrue as Any,
-                                    kSecMatchLimit as String: kSecMatchLimitOne]
-
-        var dataTypeRef: AnyObject?
-        let status = SecItemCopyMatching(query as CFDictionary, &dataTypeRef)
-        if status == errSecSuccess {
-            if let data = dataTypeRef as? Data {
-                return String(data: data, encoding: .utf8)
-            }
+        guard hasMasterKey() else { return nil }
+        guard let key = try? String(contentsOf: Self.masterKeyURL, encoding: .utf8),
+              !key.isEmpty else {
+            return nil
         }
-        return nil
+        return key
     }
 
     func removeKeyCoverPassword() {
         // Decrypt all key dbs
         for chain in KeyCover.shared.listKeychains() where chain.chainEncryptionStatus {
-                try? chain.decryptKeyDB()
+            try? chain.decryptKeyDB()
         }
 
-        // Remove the master key from macOS keychain
-        let query: [String: Any] = [kSecClass as String: kSecClassGenericPassword,
-                                    kSecAttrService as String: tag,
-                                    kSecAttrAccount as String: tag]
-
-        Task(priority: .userInitiated) {
-            let status = SecItemDelete(query as CFDictionary)
-            if status != errSecSuccess {
-                print("Error removing master key from keychain: \(status)")
-            }
-        }
+        deleteMasterKeyFile()
 
         KeyCoverPreferences.shared.keyCoverEnabled = .disabled
         KeyCover.shared.keyCoverPlainTextKey = nil
@@ -273,15 +261,8 @@ class KeyCoverPassword {
         if KeyCover.shared.keyCoverPlainTextKey != nil {
             return
         }
-        // Remove the master key from macOS keychain
-        let query: [String: Any] = [kSecClass as String: kSecClassGenericPassword,
-                                    kSecAttrService as String: tag,
-                                    kSecAttrAccount as String: tag]
 
-        let status = SecItemDelete(query as CFDictionary)
-        if status != errSecSuccess {
-            print("Error removing master key from keychain: \(status)")
-        }
+        deleteMasterKeyFile()
 
         KeyCoverPreferences.shared.keyCoverEnabled = .disabled
         KeyCover.shared.keyCoverPlainTextKey = nil
@@ -297,7 +278,18 @@ class KeyCoverPassword {
     }
 
     func validatePassword(_ key: String) -> Bool {
-        return key == getKeyCoverPassword()
+        guard let storedKey = getKeyCoverPassword() else { return false }
+        return key == storedKey
+    }
+
+    private func deleteMasterKeyFile() {
+        if hasMasterKey() {
+            do {
+                try FileManager.default.removeItem(at: Self.masterKeyURL)
+            } catch {
+                Log.shared.error(error)
+            }
+        }
     }
 
     func generateVerySecurePassword() -> String {
