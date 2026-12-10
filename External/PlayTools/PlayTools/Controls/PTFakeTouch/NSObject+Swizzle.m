@@ -303,6 +303,8 @@ bool menuWasCreated = false;
 
 // valueForKey: on FBSSceneSettings displayConfiguration raises NSUnknownKeyException.
 // Call a zero-arg getter only when its encoding matches, and swallow NSException.
+// method_getNumberOfArguments counts the characters inside @"FBSDisplayConfiguration"
+// (22). That encoding is still a zero-arg getter: self and _cmd.
 id PlayDisplayInvokeGetter(id object, const char *key, int *ok);
 id PlayDisplayInvokeGetter(id object, const char *key, int *ok) {
     if (ok != NULL) {
@@ -313,7 +315,7 @@ id PlayDisplayInvokeGetter(id object, const char *key, int *ok) {
     }
     SEL sel = sel_registerName(key);
     Method method = class_getInstanceMethod(object_getClass(object), sel);
-    if (method == NULL || method_getNumberOfArguments(method) != 2) {
+    if (method == NULL) {
         return nil;
     }
     const char *encoding = method_getTypeEncoding(method);
@@ -321,6 +323,10 @@ id PlayDisplayInvokeGetter(id object, const char *key, int *ok) {
         return nil;
     }
     @try {
+        NSMethodSignature *signature = [NSMethodSignature signatureWithObjCTypes:encoding];
+        if (signature == nil || [signature numberOfArguments] != 2) {
+            return nil;
+        }
         if (encoding[0] == '@') {
             id (*fn)(id, SEL) = (id (*)(id, SEL))method_getImplementation(method);
             id value = fn(object, sel);
