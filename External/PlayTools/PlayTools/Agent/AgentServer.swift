@@ -291,6 +291,13 @@ final class AgentServer {
         case ("GET", "/v1/window"):
             return (200, buildWindowPayload())
 
+        case ("GET", "/v1/metrics/render"):
+            let windowSec = Double(query["window"] ?? "") ?? 0.0
+            return (200, MetalPerfHook.metricsSnapshot(withWindowSeconds: windowSec))
+
+        case ("POST", "/v1/metrics/reset"):
+            return (200, MetalPerfHook.resetMetrics())
+
         case ("POST", "/v1/screenshot"):
             let source = (body["source"] as? String) ?? query["source"] ?? "auto"
             let res = ScreenRecorder.shared.captureScreenshot(source: source)

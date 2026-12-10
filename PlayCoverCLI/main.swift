@@ -9,10 +9,15 @@ private struct CLIOptions {
     var duration: Double?
     var fps: Int = 30
     var maxDuration: Double = 300
+    var window: Double?
+    var reset = false
+    var leaks = false
+    var top: Int = 15
+    var last: String = "2m"
 }
 
 private enum CommandParser {
-    static let version = "0.1.0"
+    static let version = "0.2.0"
 
     static func printHelp() {
         let text = """
@@ -25,6 +30,11 @@ private enum CommandParser {
           playcover-ctl record start [--bundle-id <id>] [--pid <pid>] [-o <path>] [--fps 30] [--max-duration 300]
           playcover-ctl record status [--bundle-id <id>] [--pid <pid>]
           playcover-ctl record stop [--bundle-id <id>] [--pid <pid>] [-o <path>]
+          playcover-ctl perf [snapshot] [--bundle-id <id>] [--pid <pid>] [--window <sec>] [--reset]
+          playcover-ctl perf reset [--bundle-id <id>] [--pid <pid>]
+          playcover-ctl perf mem [--bundle-id <id>] [--pid <pid>] [--leaks] [--top <n>]
+          playcover-ctl perf cpu [--bundle-id <id>] [--pid <pid>] [--duration 3] [--top <n>]
+          playcover-ctl perf shaders [--bundle-id <id>] [--pid <pid>] [--last 2m]
           playcover-ctl --help | --version
         """
         FileHandle.standardOutput.write(Data((text + "\n").utf8))
@@ -75,6 +85,24 @@ private enum CommandParser {
                     CLIOutput.fail(code: "invalid_arguments", message: "Invalid --max-duration: \(raw)")
                 }
                 opts.maxDuration = parsed
+            case "--window":
+                let raw = nextValue(for: arg)
+                guard let parsed = Double(raw), parsed > 0 else {
+                    CLIOutput.fail(code: "invalid_arguments", message: "Invalid --window: \(raw)")
+                }
+                opts.window = parsed
+            case "--reset":
+                opts.reset = true
+            case "--leaks":
+                opts.leaks = true
+            case "--top":
+                let raw = nextValue(for: arg)
+                guard let parsed = Int(raw), parsed > 0 else {
+                    CLIOutput.fail(code: "invalid_arguments", message: "Invalid --top: \(raw)")
+                }
+                opts.top = parsed
+            case "--last":
+                opts.last = nextValue(for: arg)
             case "-h", "--help":
                 printHelp()
                 exit(0)
@@ -337,6 +365,42 @@ case "record":
         }
     } else {
         Commands.runRecordDuration(CommandParser.parseFlags(subArgs))
+    }
+case "perf":
+    let subArgs = Array(args.dropFirst())
+    let sub: String
+    let flagArgs: [String]
+    if let first = subArgs.first, !first.hasPrefix("-") {
+        sub = first
+        flagArgs = Array(subArgs.dropFirst())
+    } else {
+        sub = "snapshot"
+        flagArgs = subArgs
+    }
+    let opts = CommandParser.parseFlags(flagArgs)
+    let perfOpts = PerfCLIOptions(
+        bundleId: opts.bundleId,
+        pid: opts.pid,
+        window: opts.window,
+        reset: opts.reset,
+        leaks: opts.leaks,
+        duration: opts.duration.map { max(1, Int($0.rounded())) } ?? 3,
+        top: opts.top,
+        last: opts.last
+    )
+    switch sub {
+    case "snapshot":
+        PerfCommands.runSnapshot(perfOpts)
+    case "reset":
+        PerfCommands.runReset(perfOpts)
+    case "mem":
+        PerfCommands.runMem(perfOpts)
+    case "cpu":
+        PerfCommands.runCPU(perfOpts)
+    case "shaders":
+        PerfCommands.runShaders(perfOpts)
+    default:
+        CLIOutput.fail(code: "invalid_arguments", message: "Unknown perf subcommand: \(sub)")
     }
 default:
     CLIOutput.fail(code: "invalid_arguments", message: "Unknown command: \(command)")

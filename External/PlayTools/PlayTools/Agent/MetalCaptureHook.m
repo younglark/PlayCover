@@ -1,4 +1,5 @@
 #import "MetalCaptureHook.h"
+#import "MetalPerfHook.h"
 
 @import Metal;
 @import QuartzCore;
@@ -16,6 +17,7 @@
 
 static const char kDrawableBoxKey;
 static const char kDrawableCapturedKey;
+static const char kDrawablePerfCountedKey;
 
 static os_unfair_lock gHookLock = OS_UNFAIR_LOCK_INIT;
 static os_unfair_lock gPoolLock = OS_UNFAIR_LOCK_INIT;
@@ -89,6 +91,7 @@ static void pt_installCommandBufferAndDrawableHooks(id<MTLDevice> device, id<CAM
     id<CAMetalDrawable> drawable = [self pt_nextDrawable];
     if (drawable) {
         objc_setAssociatedObject(drawable, &kDrawableCapturedKey, nil, OBJC_ASSOCIATION_ASSIGN);
+        objc_setAssociatedObject(drawable, &kDrawablePerfCountedKey, nil, OBJC_ASSOCIATION_ASSIGN);
         if (self.device) {
             pt_installCommandBufferAndDrawableHooks(self.device, drawable);
         }
@@ -363,6 +366,7 @@ static BOOL pt_encodeCopyIntoCommandBuffer(id<MTLCommandBuffer> commandBuffer,
     }
 
     BOOL encoded = NO;
+    [MetalPerfHook setSuppressedOnCurrentThread:YES];
     if (useBlit) {
         id<MTLBlitCommandEncoder> blit = [commandBuffer blitCommandEncoder];
         if (blit) {
@@ -397,6 +401,7 @@ static BOOL pt_encodeCopyIntoCommandBuffer(id<MTLCommandBuffer> commandBuffer,
             encoded = YES;
         }
     }
+    [MetalPerfHook setSuppressedOnCurrentThread:NO];
 
     if (!encoded) {
         CVPixelBufferRelease(pixelBuffer);
@@ -479,11 +484,32 @@ static void pt_attachDrawableBox(id commandBuffer, id<MTLDrawable> drawable) {
     _PTWeakDrawableBox *box = objc_getAssociatedObject(self, &kDrawableBoxKey);
     objc_setAssociatedObject(self, &kDrawableBoxKey, nil, OBJC_ASSOCIATION_ASSIGN);
 
+    BOOL isPrimaryPresent = NO;
+    NSUInteger w = 0;
+    NSUInteger h = 0;
+    NSUInteger fmt = 0;
+
     if (box) {
         id<CAMetalDrawable> drawable = box.drawable;
         if (drawable && [self conformsToProtocol:@protocol(MTLCommandBuffer)]) {
+            id<MTLTexture> tex = drawable.texture;
+            if (tex && tex.width > 0 && tex.height > 0 && !pt_shouldIgnoreAuxiliaryLayer(tex.width, tex.height)) {
+                isPrimaryPresent = YES;
+                w = tex.width;
+                h = tex.height;
+                fmt = (NSUInteger)tex.pixelFormat;
+                objc_setAssociatedObject(drawable, &kDrawablePerfCountedKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+            }
             pt_encodeCopyIntoCommandBuffer((id<MTLCommandBuffer>)self, drawable);
         }
+    }
+
+    if ([self conformsToProtocol:@protocol(MTLCommandBuffer)]) {
+        [MetalPerfHook onCommandBufferWillCommit:(id<MTLCommandBuffer>)self
+                                isPrimaryPresent:isPrimaryPresent
+                                           width:w
+                                          height:h
+                                     pixelFormat:fmt];
     }
 
     [self pt_commit];
@@ -493,6 +519,17 @@ static void pt_captureDirectDrawableIfNeeded(id drawableObj) {
     if (![drawableObj conformsToProtocol:@protocol(CAMetalDrawable)]) { return; }
     id<CAMetalDrawable> drawable = (id<CAMetalDrawable>)drawableObj;
     pt_recordDrawableMetadata(drawable);
+
+    if (!objc_getAssociatedObject(drawable, &kDrawablePerfCountedKey)) {
+        id<MTLTexture> tex = drawable.texture;
+        if (tex && tex.width > 0 && tex.height > 0 && !pt_shouldIgnoreAuxiliaryLayer(tex.width, tex.height)) {
+            objc_setAssociatedObject(drawable, &kDrawablePerfCountedKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+            [MetalPerfHook onPrimaryFramePresentedWithWidth:tex.width
+                                                      height:tex.height
+                                                 pixelFormat:(NSUInteger)tex.pixelFormat
+                                                      device:tex.device];
+        }
+    }
 
     if (objc_getAssociatedObject(drawable, &kDrawableCapturedKey)) {
         return;
@@ -513,8 +550,13 @@ static void pt_captureDirectDrawableIfNeeded(id drawableObj) {
     os_unfair_lock_unlock(&gPoolLock);
 
     id<MTLCommandBuffer> cb = [queue commandBuffer];
-    if (cb && pt_encodeCopyIntoCommandBuffer(cb, drawable)) {
-        [(NSObject *)cb pt_commit];
+    if (cb) {
+        [MetalPerfHook setSuppressedOnCurrentThread:YES];
+        BOOL copied = pt_encodeCopyIntoCommandBuffer(cb, drawable);
+        [MetalPerfHook setSuppressedOnCurrentThread:NO];
+        if (copied) {
+            [(NSObject *)cb pt_commit];
+        }
     }
 }
 
@@ -558,32 +600,50 @@ static void pt_installCommandBufferAndDrawableHooks(id<MTLDevice> device, id<CAM
 
     static dispatch_once_t queueOnce;
     static Class sampleCBClass = Nil;
+    static Class sampleUnretainedCBClass = Nil;
+    static Class sampleDescCBClass = Nil;
     dispatch_once(&queueOnce, ^{
         id<MTLCommandQueue> q = [device newCommandQueue];
         id<MTLCommandBuffer> cb = [q commandBuffer];
         if (cb) {
             sampleCBClass = [cb class];
         }
+        id<MTLCommandBuffer> unretainedCB = [q commandBufferWithUnretainedReferences];
+        if (unretainedCB) {
+            sampleUnretainedCBClass = [unretainedCB class];
+        }
+        if ([q respondsToSelector:@selector(commandBufferWithDescriptor:)]) {
+            MTLCommandBufferDescriptor *desc = [[MTLCommandBufferDescriptor alloc] init];
+            desc.retainedReferences = YES;
+            id<MTLCommandBuffer> descCB = [q commandBufferWithDescriptor:desc];
+            if (descCB) {
+                sampleDescCBClass = [descCB class];
+            }
+        }
     });
 
-    if (sampleCBClass) {
-        NSString *cbClassName = NSStringFromClass(sampleCBClass);
+    Class candidateClasses[3] = { sampleCBClass, sampleUnretainedCBClass, sampleDescCBClass };
+    for (int i = 0; i < 3; i++) {
+        Class cbClass = candidateClasses[i];
+        if (!cbClass) { continue; }
+        NSString *cbClassName = NSStringFromClass(cbClass);
         if (cbClassName && ![gHookedClasses containsObject:cbClassName]) {
             [gHookedClasses addObject:cbClassName];
-            pt_swizzleInstanceMethod(sampleCBClass,
+            pt_swizzleInstanceMethod(cbClass,
                                      @selector(presentDrawable:),
                                      @selector(pt_presentDrawable:));
-            pt_swizzleInstanceMethod(sampleCBClass,
+            pt_swizzleInstanceMethod(cbClass,
                                      @selector(presentDrawable:atTime:),
                                      @selector(pt_presentDrawable:atTime:));
-            pt_swizzleInstanceMethod(sampleCBClass,
+            pt_swizzleInstanceMethod(cbClass,
                                      @selector(presentDrawable:afterMinimumDuration:),
                                      @selector(pt_presentDrawable:afterMinimumDuration:));
-            pt_swizzleInstanceMethod(sampleCBClass, @selector(commit), @selector(pt_commit));
+            pt_swizzleInstanceMethod(cbClass, @selector(commit), @selector(pt_commit));
             NSLog(@"[PlayTools/MetalCapture] Hooked MTLCommandBuffer=%@ CAMetalDrawable=%@",
                   cbClassName,
                   sampleDrawable ? NSStringFromClass([sampleDrawable class]) : @"nil");
         }
+        [MetalPerfHook installCommandBufferHooksForClass:cbClass device:device];
     }
 
     os_unfair_lock_unlock(&gHookLock);

@@ -99,6 +99,7 @@
 		C1D2E3F405060708090A0B04 /* SessionDiscovery.swift in Sources */ = {isa = PBXBuildFile; fileRef = C1D2E3F405060708090A0B03 /* SessionDiscovery.swift */; };
 		C1D2E3F405060708090A0B06 /* HTTPClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = C1D2E3F405060708090A0B05 /* HTTPClient.swift */; };
 		C1D2E3F405060708090A0B08 /* Output.swift in Sources */ = {isa = PBXBuildFile; fileRef = C1D2E3F405060708090A0B07 /* Output.swift */; };
+		C1D2E3F405060708090A0B22 /* PerfCommands.swift in Sources */ = {isa = PBXBuildFile; fileRef = C1D2E3F405060708090A0B21 /* PerfCommands.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -215,6 +216,7 @@
 		C1D2E3F405060708090A0B03 /* SessionDiscovery.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SessionDiscovery.swift; sourceTree = "<group>"; };
 		C1D2E3F405060708090A0B05 /* HTTPClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HTTPClient.swift; sourceTree = "<group>"; };
 		C1D2E3F405060708090A0B07 /* Output.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Output.swift; sourceTree = "<group>"; };
+		C1D2E3F405060708090A0B21 /* PerfCommands.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PerfCommands.swift; sourceTree = "<group>"; };
 		C1D2E3F405060708090A0B10 /* playcover-ctl */ = {isa = PBXFileReference; explicitFileType = "compiled.mach-o.executable"; includeInIndex = 0; path = "playcover-ctl"; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
 
@@ -431,6 +433,7 @@
 				C1D2E3F405060708090A0B03 /* SessionDiscovery.swift */,
 				C1D2E3F405060708090A0B05 /* HTTPClient.swift */,
 				C1D2E3F405060708090A0B07 /* Output.swift */,
+				C1D2E3F405060708090A0B21 /* PerfCommands.swift */,
 			);
 			path = PlayCoverCLI;
 			sourceTree = "<group>";
@@ -772,6 +775,7 @@
 				C1D2E3F405060708090A0B04 /* SessionDiscovery.swift in Sources */,
 				C1D2E3F405060708090A0B06 /* HTTPClient.swift in Sources */,
 				C1D2E3F405060708090A0B08 /* Output.swift in Sources */,
+				C1D2E3F405060708090A0B22 /* PerfCommands.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
